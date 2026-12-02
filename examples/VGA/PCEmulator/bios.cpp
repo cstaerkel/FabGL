@@ -1261,9 +1261,24 @@ void BIOS::videoHandlerEntry()
 
   switch (i8086::AH()) {
 
+    case 0x00:
+      m_machine->prepareVideoMode(i8086::AL());
+      break;
+
+    case 0x0d:
+      if (ga->emulation() == GraphicsAdapter::Emulation::PC_Graphics_320x200_256Colors
+          && i8086::CX() < 320 && i8086::DX() < 200)
+        i8086::setAL(fb[i8086::DX() * 320 + i8086::CX()]);
+      break;
+
     // Write Pixel
     case 0x0c:
       switch (ga->emulation()) {
+
+        case GraphicsAdapter::Emulation::PC_Graphics_320x200_256Colors:
+          if (i8086::CX() < 320 && i8086::DX() < 200)
+            fb[i8086::DX() * 320 + i8086::CX()] = i8086::AL();
+          break;
 
         case GraphicsAdapter::Emulation::PC_Graphics_320x200_4Colors:
         {

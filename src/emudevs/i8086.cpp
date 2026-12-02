@@ -116,6 +116,7 @@ void *                    i8086::s_context;
 i8086::ReadPort           i8086::s_readPort;
 i8086::WritePort          i8086::s_writePort;
 i8086::WriteVideoMemory8  i8086::s_writeVideoMemory8;
+i8086::VideoMemoryFill    i8086::s_videoMemoryFill = nullptr;
 i8086::WriteVideoMemory16 i8086::s_writeVideoMemory16;
 i8086::ReadVideoMemory8   i8086::s_readVideoMemory8;
 i8086::ReadVideoMemory16  i8086::s_readVideoMemory16;
@@ -1642,6 +1643,22 @@ void i8086::stepEx(uint8_t const * opcode_stream)
       break;
     case 17: // MOVSx (extra=0)|STOSx (extra=1)|LODSx (extra=2)
     {
+      // Only a forward, non-wrapping REP STOS may bypass per-element callbacks.
+      // Retain the original path for DF, segment wrap, small runs and other
+      // adapters (which may implement planar/latch side effects).
+      if (extra == 1 && rep_override_en && !FLAG_DF && s_videoMemoryFill && regs16[REG_CX] >= 16) {
+        int width = i_w ? 2 : 1;
+        int count = regs16[REG_CX];
+        int address = 16 * regs16[REG_ES] + regs16[REG_DI];
+        if (uint32_t(regs16[REG_DI]) + width * count <= 0x10000u
+            && address >= VIDEOMEM_START && address + width * count <= VIDEOMEM_END
+            && s_videoMemoryFill(s_context, address, regs16[REG_AX], width, count)) {
+          regs16[REG_DI] += width * count;
+          regs16[REG_CX] = 0;
+          ++reg_ip;
+          return;
+        }
+      }
       int32_t seg = seg_override_en ? seg_override : REG_DS;
       if (i_w) {
         const int dec = (2 * FLAG_DF - 1) * 2;

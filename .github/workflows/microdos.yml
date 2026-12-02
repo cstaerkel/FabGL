@@ -1,0 +1,29 @@
+name: MicroDOS
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y nasm xxd
+      - name: Host device, CPU and BIOS tests
+        run: python3 tests/pcemulator/run.py --sanitize
+      - name: Verify generated BIOS
+        run: |
+          cd examples/VGA/PCEmulator
+          sh cbios.sh
+          git diff --exit-code -- biosrom.h
+      - run: python3 -m pip install platformio==6.1.18
+      - name: Build firmware and profiling variants
+        run: pio run -e microdos -e microdos-profile -e microdos-reference
+      - name: Build DOS diagnostic
+        run: python3 tools/package_microdos.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: microdos-ttgo-vga32-v14
+          path: .build/microdos-ttgo-vga32-v14.zip

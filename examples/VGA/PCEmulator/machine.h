@@ -38,6 +38,16 @@
 #include "devdrivers/MCP23S17.h"
 
 #include "bios.h"
+#include "pcvideo.h"
+#define PC_AUDIO_IRAM IRAM_ATTR
+#include "pcaudio.h"
+
+class PCAudioWaveform : public fabgl::WaveformGenerator {
+public:
+  PCAudio audio;
+  void setFrequency(int) override { }
+  int getSample() override;
+};
 
 
 #define RAM_SIZE             1048576    // must correspond to bios MEMSIZE
@@ -89,10 +99,12 @@ public:
   void setCOM2(SerialPort * serialPort);
 
   void run();
+  void prepareVideoMode(uint8_t mode);
 
   void trigReset()                     { m_reset = true; }
 
   uint32_t ticksCounter()              { return m_ticksCounter; }
+  uint32_t audioUnderruns() const      { return m_pcAudio.audio.underruns(); }
 
   i8042 * getI8042()                   { return &m_i8042; }
 
@@ -131,6 +143,8 @@ private:
   void tick();
 
   void setCGAMode();
+  void setVGAMode();
+  void updateVGAPalette(int index = -1);
   void setCGA6845Register(uint8_t value);
 
   void setHGCMode();
@@ -157,6 +171,8 @@ private:
   static bool mouseInterrupt(void * context);
   static bool resetMachine(void * context);
   static bool sysReq(void * context);
+
+  static bool fillVideoMemory(void * context, int address, uint16_t value, int width, int count);
 
   void speakerSetFreq();
   void speakerEnableDisable();
@@ -209,6 +225,9 @@ private:
 
   uint32_t                 m_ticksCounter;
 
+  PCVideo                  m_video;
+  bool                     m_vgaActive = false;
+
   // CGA
   uint8_t                  m_CGA6845SelectRegister;
   uint8_t                  m_CGA6845[18];
@@ -227,7 +246,8 @@ private:
 
   // speaker/audio
   bool                     m_speakerDataEnable;
-  SoundGenerator           m_soundGen;
+  SoundGenerator           m_soundGen { MICRODOS_AUDIO_RATE };
+  PCAudioWaveform           m_pcAudio;
   SineWaveformGenerator    m_sinWaveGen;
 
   // CMOS & RTC

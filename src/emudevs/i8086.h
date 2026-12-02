@@ -31,6 +31,7 @@ public:
   typedef uint8_t (*ReadVideoMemory8)(void * context, int address);
   typedef uint16_t (*ReadVideoMemory16)(void * context, int address);
   typedef bool (*Interrupt)(void * context, int num);
+  typedef bool (*VideoMemoryFill)(void * context, int address, uint16_t value, int width, int count);
 
 
   static void setCallbacks(void * context, ReadPort readPort, WritePort writePort, WriteVideoMemory8 writeVideoMemory8, WriteVideoMemory16 writeVideoMemory16, ReadVideoMemory8 readVideoMemory8, ReadVideoMemory16 readVideoMemory16,Interrupt interrupt) {
@@ -42,9 +43,12 @@ public:
     s_readVideoMemory8   = readVideoMemory8;
     s_readVideoMemory16  = readVideoMemory16;
     s_interrupt          = interrupt;
+    s_videoMemoryFill    = nullptr;
   }
 
   static void setMemory(uint8_t * memory) { s_memory = memory; }
+  // Optional bulk REP STOS path. Return false to fall back to individual writes.
+  static void setVideoMemoryFill(VideoMemoryFill callback) { s_videoMemoryFill = callback; }
 
   static void reset();
 
@@ -135,6 +139,7 @@ private:
   static ReadPort           s_readPort;
   static WritePort          s_writePort;
   static WriteVideoMemory8  s_writeVideoMemory8;
+  static VideoMemoryFill    s_videoMemoryFill;
   static WriteVideoMemory16 s_writeVideoMemory16;
   static ReadVideoMemory8   s_readVideoMemory8;
   static ReadVideoMemory16  s_readVideoMemory16;

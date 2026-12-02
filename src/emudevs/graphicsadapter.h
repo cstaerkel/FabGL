@@ -73,6 +73,9 @@ public:
     // Hercules 720x348 Graphics Black/White
     // Requires 720 / 8 * 348 = 31320 bytes
     PC_Graphics_HGC_720x348,
+
+    // VGA packed pixels: 320x200, 256 DAC indices (physical RGB222).
+    PC_Graphics_320x200_256Colors,
   };
 
 
@@ -101,6 +104,8 @@ public:
   int getGraphWidth()                                      { return m_VGADCtrl.getViewPortWidth(); }
   int getGraphHeight()                                     { return m_VGADCtrl.getViewPortHeight(); }
 
+  void setVGAPaletteEntry(int index, uint8_t red, uint8_t green, uint8_t blue);
+
   bool VSync()                                             { return m_VGADCtrl.VSync(); }
 
 
@@ -123,6 +128,8 @@ private:
   static void drawScanline_PC_Graphics_640x200_2Colors(void * arg, uint8_t * dest, int scanLine);
   static void drawScanline_PC_Graphics_HGC_720x348(void * arg, uint8_t * dest, int scanLine);
 
+
+  static void drawScanline_PC_Graphics_320x200_256Colors(void * arg, uint8_t * dest, int scanLine);
 
   VGADirectController m_VGADCtrl;
   Emulation           m_emulation;

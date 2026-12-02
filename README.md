@@ -1,4 +1,13 @@
-# > **ARCHIVED REPOSITORY**
+# MicroDOS: FabGL PCEmulator für TTGO VGA32 1.4
+
+Dieser Fork erweitert den ursprünglichen PCEmulator um VGA-Modus 13h,
+AdLib/OPL2 und eine grundlegende Sound-Blaster-2.0-Ausgabe.
+Build, unterstützte Funktionen, Tests und Grenzen stehen in der
+[MicroDOS-Anleitung](examples/VGA/PCEmulator/README.md).
+
+Die folgenden Angaben stammen aus dem Upstream-Projekt:
+
+# > **ARCHIVED UPSTREAM REPOSITORY**
 > This repository is archived and no longer actively maintained. Development continues on **[FabGL2](https://github.com/fdivitto/FabGL2)**.
 
 # FabGL

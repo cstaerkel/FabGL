@@ -94,6 +94,11 @@ using fabgl::i8086;
 uint8_t *         Machine::s_memory;
 uint8_t *         Machine::s_videoMemory;
 
+int IRAM_ATTR PCAudioWaveform::getSample()
+{
+  return audio.popSample() * volume() / 127;
+}
+
 
 Machine::Machine() :
     #ifdef FABGL_EMULATED
@@ -118,6 +123,10 @@ Machine::~Machine()
       fclose(m_disk[i]);
   }
   vTaskDelete(m_taskHandle);
+  m_graphicsAdapter.enableVideo(false);
+  m_soundGen.play(false);
+  m_soundGen.detach(&m_pcAudio);
+  m_soundGen.detach(&m_sinWaveGen);
   free(s_videoMemory);
 }
 
@@ -132,10 +141,22 @@ void Machine::init()
 
   s_videoMemory = (uint8_t*)heap_caps_malloc(VIDEOMEMSIZE, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
 
+  if (!s_videoMemory) {
+    printf("PCEmulator: unable to allocate internal video RAM\n");
+    vTaskDelete(nullptr);
+    return;
+  }
+  memset(s_videoMemory, 0, VIDEOMEMSIZE);
   memset(s_memory, 0, RAM_SIZE);
 
   m_soundGen.play(true);
   m_soundGen.attach(&m_sinWaveGen);
+  m_soundGen.attach(&m_pcAudio);
+  if (!m_pcAudio.audio.begin(m_pcAudio.sampleRate()))
+    printf("PCEmulator: OPL2 allocation failed, FM disabled\n");
+  m_pcAudio.setVolume(100);
+  m_pcAudio.audio.service(s_memory, 256);
+  m_pcAudio.enable(true);
 
   m_i8042.init();
   m_i8042.setCallbacks(this, keyboardInterrupt, mouseInterrupt, resetMachine, sysReq);
@@ -153,6 +174,11 @@ void Machine::init()
 
   i8086::setCallbacks(this, readPort, writePort, writeVideoMemory8, writeVideoMemory16, readVideoMemory8, readVideoMemory16, interrupt);
   i8086::setMemory(s_memory);
+  #ifndef MICRODOS_DISABLE_VIDEO_FILL
+  i8086::setVideoMemoryFill(fillVideoMemory);
+  #else
+  i8086::setVideoMemoryFill(nullptr);
+  #endif
 
   m_reset = true;
 }
@@ -267,6 +293,11 @@ void Machine::reset()
   m_reset = false;
 
   m_ticksCounter = 0;
+  m_pcAudio.audio.reset();
+  m_video.reset();
+  m_vgaActive = false;
+  m_CGA6845SelectRegister = m_HGC6845SelectRegister = 0;
+  m_sinWaveGen.enable(false);
 
   m_CGAMemoryOffset = 0;
   m_CGAModeReg      = 0;
@@ -348,6 +379,9 @@ void Machine::tick()
       m_COM2.tick();
       
     if ((m_ticksCounter & 0x7f) == 0x7f) {
+      m_pcAudio.audio.service(s_memory);
+      if (m_pcAudio.audio.irqRequested() && m_PIC8259A.signalInterrupt(5))
+        m_pcAudio.audio.irqDelivered();
       m_PIT8253.tick();
       // run keyboard controller every PIT tick (just to not overload CPU with continous checks)
       m_i8042.tick();
@@ -365,7 +399,9 @@ void Machine::tick()
 
 void Machine::setCGA6845Register(uint8_t value)
 {
+  if (m_CGA6845SelectRegister >= sizeof(m_CGA6845)) return;
   m_CGA6845[m_CGA6845SelectRegister] = value;
+  if (m_vgaActive) return;
 
   switch (m_CGA6845SelectRegister) {
 
@@ -454,6 +490,7 @@ void Machine::setCGAMode()
 
 void Machine::setHGC6845Register(uint8_t value)
 {
+  if (m_HGC6845SelectRegister >= sizeof(m_HGC6845)) return;
   m_HGC6845[m_HGC6845SelectRegister] = value;
   switch (m_HGC6845SelectRegister) {
 
@@ -524,6 +561,20 @@ void Machine::setHGCMode()
 void Machine::writePort(void * context, int address, uint8_t value)
 {
   auto m = (Machine*)context;
+
+  if (PCAudio::handles(address)) {
+    m->m_pcAudio.audio.write(address, value, esp_timer_get_time());
+    return;
+  }
+  if (address >= 0x3c0 && address <= 0x3cf) {
+    bool wasMode13 = m->m_video.mode13();
+    int changed = m->m_video.write(address, value);
+    if (!wasMode13 && m->m_video.mode13()) m->setVGAMode();
+    if (wasMode13 && !m->m_video.mode13()) m->m_vgaActive = false;
+    if (changed >= 0) m->updateVGAPalette(changed);
+    else if (changed == -2) m->updateVGAPalette();
+    return;
+  }
 
   switch (address) {
 
@@ -678,6 +729,11 @@ uint8_t Machine::readPort(void * context, int address)
 {
   auto m = (Machine*)context;
 
+  if (PCAudio::handles(address))
+    return m->m_pcAudio.audio.read(address, esp_timer_get_time());
+  if (address >= 0x3c0 && address <= 0x3cf)
+    return m->m_video.read(address);
+
   switch (address) {
 
     // PIC8259A
@@ -746,6 +802,7 @@ uint8_t Machine::readPort(void * context, int address)
     // real vertical sync is too fast for our slowly emulated 8086, so
     // here it is just a fake, just to allow programs that check it to keep going anyway.
     case 0x3da:
+      m->m_video.read(0x3da); // reset attribute index/data flip-flop
       m->m_CGAVSyncQuery += 1;
       return (m->m_CGAVSyncQuery & 0x7) != 0 ? 0x09 : 0x00; // "not VSync" (0x00) every 7 queries
 
@@ -872,35 +929,86 @@ bool Machine::COM2Interrupt(PC8250 * source, void * context)
 
 void Machine::writeVideoMemory8(void * context, int address, uint8_t value)
 {
-  //printf("WVMEM %05X <= %02X\n", address, value);
-  if (address >= 0xb0000)
+  auto m = (Machine*)context;
+  if (address >= 0xa0000 && address < 0xb0000) {
+    if (m->m_vgaActive) s_videoMemory[address - 0xa0000] = value;
+  } else if (address >= 0xb0000 && address < 0xc0000 && !m->m_vgaActive)
     s_videoMemory[address - 0xb0000] = value;
 }
 
-
 void Machine::writeVideoMemory16(void * context, int address, uint16_t value)
 {
-  //printf("WVMEM %05X <= %04X\n", address, value);
-  if (address >= 0xb0000)
-    *(uint16_t*)(s_videoMemory + address - 0xb0000) = value;
+  writeVideoMemory8(context, address, value);
+  writeVideoMemory8(context, address + 1, value >> 8);
 }
-
 
 uint8_t Machine::readVideoMemory8(void * context, int address)
 {
-  if (address >= 0xb0000)
-    return s_videoMemory[address - 0xb0000];
-  else
-    return 0xff;
+  auto m = (Machine*)context;
+  if (address >= 0xa0000 && address < 0xb0000)
+    return m->m_vgaActive ? s_videoMemory[address - 0xa0000] : 0xff;
+  if (address >= 0xb0000 && address < 0xc0000)
+    return !m->m_vgaActive ? s_videoMemory[address - 0xb0000] : 0xff;
+  return 0xff;
 }
-
 
 uint16_t Machine::readVideoMemory16(void * context, int address)
 {
-  if (address >= 0xb0000)
-    return *(uint16_t*)(s_videoMemory + address - 0xb0000);
-  else
-    return 0xffff;
+  return readVideoMemory8(context, address) | (uint16_t(readVideoMemory8(context, address + 1)) << 8);
+}
+
+bool Machine::fillVideoMemory(void * context, int address, uint16_t value, int width, int count)
+{
+  auto m = (Machine*)context;
+  int base = m->m_vgaActive ? 0xa0000 : 0xb0000;
+  int bytes = width * count;
+  if (address < base || address >= base + VIDEOMEMSIZE || bytes > base + VIDEOMEMSIZE - address)
+    return false;
+  auto dst = s_videoMemory + address - base;
+  if (width == 1 || uint8_t(value) == uint8_t(value >> 8))
+    memset(dst, uint8_t(value), bytes);
+  else {
+    // Byte stores also work at odd addresses, without unaligned XTensa loads.
+    for (int i = 0; i < bytes; i += 2) { dst[i] = value; dst[i + 1] = value >> 8; }
+  }
+  return true;
+}
+
+void Machine::prepareVideoMode(uint8_t mode)
+{
+  mode &= 0x7f;
+  if (mode == 0x13) {
+    m_video.reset();
+    m_vgaActive = false; // BIOS GC05 write enables the display after blanking.
+  } else {
+    m_vgaActive = false;
+  }
+}
+
+void Machine::setVGAMode()
+{
+  m_vgaActive = true;
+  m_frameBuffer = s_videoMemory;
+  m_graphicsAdapter.setVideoBuffer(m_frameBuffer);
+  m_graphicsAdapter.setEmulation(GraphicsAdapter::Emulation::PC_Graphics_320x200_256Colors);
+  updateVGAPalette();
+  m_graphicsAdapter.enableVideo(true);
+}
+
+void Machine::updateVGAPalette(int index)
+{
+  if (!m_vgaActive) return;
+  if (index >= 0 && m_video.read(0x3c6) == 255) {
+    auto rgb = m_video.color(index);
+    m_graphicsAdapter.setVGAPaletteEntry(index, rgb[0], rgb[1], rgb[2]);
+    return;
+  }
+  // With a PEL mask, one DAC entry may affect multiple lookup entries.
+  for (int i = 0; i < 256; ++i) {
+    if (index >= 0 && (i & m_video.read(0x3c6)) != index) continue;
+    auto rgb = m_video.color(i);
+    m_graphicsAdapter.setVGAPaletteEntry(i, rgb[0], rgb[1], rgb[2]);
+  }
 }
 
 
@@ -1025,6 +1133,7 @@ void Machine::dumpInfo(char const * filename)
     fprintf(file, "%d %d %d %d %d %d %d %d %d\n\n", i8086::flagOF(), i8086::flagDF(), i8086::flagIF(), i8086::flagTF(), i8086::flagSF(), i8086::flagZF(), i8086::flagAF(), i8086::flagPF(), i8086::flagCF());
     fprintf(file, "CS+IP: %05X\n", i8086::CS() * 16 + i8086::IP());
     fprintf(file, "SS+SP: %05X\n\n", i8086::SS() * 16 + i8086::SP());
+    fprintf(file, "Audio underruns: %lu\n", (unsigned long)m_pcAudio.audio.underruns());
     fclose(file);
   }
 }

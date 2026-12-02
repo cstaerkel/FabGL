@@ -535,6 +535,15 @@ void loop()
   printf("%d\tCPU: %d", count, machine->ticksCounter() - tcpu);
   printf("   Graph: %lld / %d   (%d%%)\n", s_vgapalctrlcycles, fabgl::getCycleCount() - s1, (int)((double)s_vgapalctrlcycles/240000000*100));
   ++count;
+#elif defined(MICRODOS_PROFILE)
+  uint32_t steps = machine->ticksCounter();
+  uint32_t underruns = machine->audioUnderruns();
+  delay(1000);
+  printf("PC steps/s: %lu, audio underruns/s: %lu, internal free/largest: %u/%u bytes\n",
+         (unsigned long)(machine->ticksCounter() - steps),
+         (unsigned long)(machine->audioUnderruns() - underruns),
+         heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
 #else
 
   vTaskDelete(NULL);

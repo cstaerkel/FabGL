@@ -118,6 +118,8 @@ void GraphicsAdapter::setupEmulation(Emulation emulation)
     // Emulation::PC_Graphics_HGC_720x348 (Hercules, Graphics Mode, 720x348x2)
     { false,    nullptr,  0,  0, 2,     drawScanline_PC_Graphics_HGC_720x348, VGA_720x350_70Hz,  -1,  -1 },
 
+    { false, nullptr, 0, 0, 1, drawScanline_PC_Graphics_320x200_256Colors, QVGA_320x240_60Hz, 320, 200 },
+
   };
 
   if (emulation != Emulation::None) {
@@ -142,6 +144,7 @@ GraphicsAdapter::GraphicsAdapter()
     m_emulation(Emulation::None),
     m_videoBuffer(nullptr),
     m_rawLUT(nullptr),
+    m_frameCounter(0),
     m_cursorRow(0),
     m_cursorCol(0),
     m_cursorStart(0),
@@ -254,6 +257,12 @@ void GraphicsAdapter::setupLUT()
       }
       break;
 
+    case Emulation::PC_Graphics_320x200_256Colors:
+      if (!m_rawLUT)
+        m_rawLUT = (uint8_t*) heap_caps_malloc(256, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+      memset(m_rawLUT, m_VGADCtrl.createRawPixel(RGB222(0, 0, 0)), 256);
+      break;
+
     case Emulation::PC_Graphics_HGC_720x348:
       // each LUT item contains eight pixels (decodes as eight raw bytes)
       if (!m_rawLUT)
@@ -273,22 +282,31 @@ void GraphicsAdapter::setupLUT()
 
 void GraphicsAdapter::setPCGraphicsBackgroundColorIndex(int colorIndex)
 {
-  m_PCGraphicsBackgroundColorIndex = colorIndex;
-  setupLUT();
+  if (m_PCGraphicsBackgroundColorIndex != colorIndex) {
+    m_PCGraphicsBackgroundColorIndex = colorIndex;
+    if (m_emulation != Emulation::PC_Graphics_320x200_256Colors)
+      setupLUT();
+  }
 }
 
 
 void GraphicsAdapter::setPCGraphicsForegroundColorIndex(int colorIndex)
 {
-  m_PCGraphicsForegroundColorIndex = colorIndex;
-  setupLUT();
+  if (m_PCGraphicsForegroundColorIndex != colorIndex) {
+    m_PCGraphicsForegroundColorIndex = colorIndex;
+    if (m_emulation != Emulation::PC_Graphics_320x200_256Colors)
+      setupLUT();
+  }
 }
 
 
 void GraphicsAdapter::setPCGraphicsPaletteInUse(int paletteIndex)
 {
-  m_PCGraphicsPaletteInUse = paletteIndex;
-  setupLUT();
+  if (m_PCGraphicsPaletteInUse != paletteIndex) {
+    m_PCGraphicsPaletteInUse = paletteIndex;
+    if (m_emulation != Emulation::PC_Graphics_320x200_256Colors)
+      setupLUT();
+  }
 }
 
 
@@ -623,5 +641,23 @@ void IRAM_ATTR GraphicsAdapter::drawScanline_PC_Graphics_HGC_720x348(void * arg,
 
 
 
+
+void GraphicsAdapter::setVGAPaletteEntry(int index, uint8_t red, uint8_t green, uint8_t blue)
+{
+  if (m_emulation == Emulation::PC_Graphics_320x200_256Colors && m_rawLUT)
+    m_rawLUT[index & 255] = m_VGADCtrl.createRawPixel(RGB222(red >> 4, green >> 4, blue >> 4));
+}
+
+void IRAM_ATTR GraphicsAdapter::drawScanline_PC_Graphics_320x200_256Colors(void * arg, uint8_t * dest, int scanLine)
+{
+  auto ga = (GraphicsAdapter*) arg;
+  auto src = ga->m_videoBuffer + scanLine * 320;
+  auto lut = ga->m_rawLUT;
+  // Four pixels per aligned DMA store, including the ESP32 I2S byte ordering.
+  auto out = (uint32_t*) dest;
+  for (int x = 0; x < 320; x += 4)
+    *out++ = uint32_t(lut[src[x + 2]]) | (uint32_t(lut[src[x + 3]]) << 8)
+           | (uint32_t(lut[src[x]]) << 16) | (uint32_t(lut[src[x + 1]]) << 24);
+}
 
 };  // fabgl namespace

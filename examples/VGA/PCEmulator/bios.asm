@@ -585,6 +585,7 @@ int10:
 
 
 int10_set_vm:
+  emu_video_handler ; configure host framebuffer before clearing it
 
   ; AL contains the requested mode.
   ; CGA supports modes 0 to 6 only
@@ -896,6 +897,7 @@ int10_set_vm_11:
   jmp   int10_set_vm_upd
 
 int10_set_vm_13:
+  mov word [vid_page_size-bios_data], 0xfa00
   ; 320x200, 256 colour
   ; Reset Attribute Controller to index mode
   mov   ax, 0x03da
@@ -2165,13 +2167,14 @@ int10_palette_get1:
   mov   ax, 0x03c9
   mov   dx, ax
   in    al, dx
-  mov   ah, dl
+  mov   ah, al
   in    al, dx
   mov   ch, al
   in    al, dx
   mov   cl, al
 
   pop   dx
+  mov   dh, ah ; return red while preserving DL
   pop   ax
   jmp   int10_palette_done
 
@@ -2330,7 +2333,7 @@ int10_vid_combination:
   jne   int10_vid_combination_done
 
   ;mov  bl, 0x0C  ; MCGA with colour display
-  mov   bl, 0x02 ; CGA with color display
+  mov   bl, 0x0c ; MCGA packed-pixel subset with analog color display
 
   mov   bh, 0  ; no inactive display
   mov   al, 0x1a
