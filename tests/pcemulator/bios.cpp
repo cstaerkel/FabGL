@@ -40,16 +40,10 @@ static uint8_t in(void *, int port) {
   if (port == 0x3d5) return crtc[windex];
   return 0;
 }
-static uint8_t r8(void *, int addr) {
-  int base = active ? 0xa0000 : 0xb0000;
-  return addr >= base && addr < base + 65536 ? vram[addr - base] : 0xff;
-}
-static void w8(void *, int addr, uint8_t value) {
-  int base = active ? 0xa0000 : 0xb0000;
-  if (addr >= base && addr < base + 65536) vram[addr - base] = value;
-}
-static uint16_t r16(void * c, int a) { return r8(c, a) | (uint16_t(r8(c, a + 1)) << 8); }
-static void w16(void * c, int a, uint16_t v) { w8(c, a, v); w8(c, a + 1, v >> 8); }
+static uint8_t r8(void *, int addr) { return PCVideo::readMemory8(vram, active, addr); }
+static void w8(void *, int addr, uint8_t value) { PCVideo::writeMemory8(vram, active, addr, value); }
+static uint16_t r16(void *, int addr) { return PCVideo::readMemory16(vram, active, addr); }
+static void w16(void *, int addr, uint16_t value) { PCVideo::writeMemory16(vram, active, addr, value); }
 static bool interrupt(void *, int num) {
   if (diagnostic && num == 0x16) { i8086::setAX(0x3920); return true; }
   if (diagnostic && num == 0x21) {

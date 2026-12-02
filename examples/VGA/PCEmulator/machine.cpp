@@ -929,49 +929,27 @@ bool Machine::COM2Interrupt(PC8250 * source, void * context)
 
 void Machine::writeVideoMemory8(void * context, int address, uint8_t value)
 {
-  auto m = (Machine*)context;
-  if (address >= 0xa0000 && address < 0xb0000) {
-    if (m->m_vgaActive) s_videoMemory[address - 0xa0000] = value;
-  } else if (address >= 0xb0000 && address < 0xc0000 && !m->m_vgaActive)
-    s_videoMemory[address - 0xb0000] = value;
+  PCVideo::writeMemory8(s_videoMemory, ((Machine*)context)->m_vgaActive, address, value);
 }
 
 void Machine::writeVideoMemory16(void * context, int address, uint16_t value)
 {
-  writeVideoMemory8(context, address, value);
-  writeVideoMemory8(context, address + 1, value >> 8);
+  PCVideo::writeMemory16(s_videoMemory, ((Machine*)context)->m_vgaActive, address, value);
 }
 
 uint8_t Machine::readVideoMemory8(void * context, int address)
 {
-  auto m = (Machine*)context;
-  if (address >= 0xa0000 && address < 0xb0000)
-    return m->m_vgaActive ? s_videoMemory[address - 0xa0000] : 0xff;
-  if (address >= 0xb0000 && address < 0xc0000)
-    return !m->m_vgaActive ? s_videoMemory[address - 0xb0000] : 0xff;
-  return 0xff;
+  return PCVideo::readMemory8(s_videoMemory, ((Machine*)context)->m_vgaActive, address);
 }
 
 uint16_t Machine::readVideoMemory16(void * context, int address)
 {
-  return readVideoMemory8(context, address) | (uint16_t(readVideoMemory8(context, address + 1)) << 8);
+  return PCVideo::readMemory16(s_videoMemory, ((Machine*)context)->m_vgaActive, address);
 }
 
 bool Machine::fillVideoMemory(void * context, int address, uint16_t value, int width, int count)
 {
-  auto m = (Machine*)context;
-  int base = m->m_vgaActive ? 0xa0000 : 0xb0000;
-  int bytes = width * count;
-  if (address < base || address >= base + VIDEOMEMSIZE || bytes > base + VIDEOMEMSIZE - address)
-    return false;
-  auto dst = s_videoMemory + address - base;
-  if (width == 1 || uint8_t(value) == uint8_t(value >> 8))
-    memset(dst, uint8_t(value), bytes);
-  else {
-    // Byte stores also work at odd addresses, without unaligned XTensa loads.
-    for (int i = 0; i < bytes; i += 2) { dst[i] = value; dst[i + 1] = value >> 8; }
-  }
-  return true;
+  return PCVideo::fillMemory(s_videoMemory, ((Machine*)context)->m_vgaActive, address, value, width, count);
 }
 
 void Machine::prepareVideoMode(uint8_t mode)

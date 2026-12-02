@@ -43,6 +43,31 @@ static void testVGA() {
   assert(v.color(1)[2] == 42); // IBM default blue DAC
 }
 
+static void testVideoMemory() {
+  uint8_t bytes[65536] = {};
+  for (bool vga : {false, true}) {
+    int base = vga ? 0xa0000 : 0xb0000;
+    PCVideo::writeMemory16(bytes, vga, base + 1, 0x1234);
+    assert(PCVideo::readMemory8(bytes, vga, base + 1) == 0x34);
+    assert(PCVideo::readMemory16(bytes, vga, base + 1) == 0x1234);
+    PCVideo::writeMemory16(bytes, vga, base - 1, 0x5678);
+    assert(bytes[0] == 0x56 && PCVideo::readMemory16(bytes, vga, base - 1) == 0x56ff);
+    PCVideo::writeMemory16(bytes, vga, base + 65535, 0x9abc);
+    assert(PCVideo::readMemory16(bytes, vga, base + 65535) == 0xffbc);
+    assert(PCVideo::readMemory16(bytes, vga, base + 65536) == 0xffff);
+    PCVideo::writeMemory8(bytes, vga, base + 65536, 0);
+    assert(PCVideo::fillMemory(bytes, vga, base, 0x5a5a, 2, 32768));
+    for (uint8_t b : bytes) assert(b == 0x5a);
+    assert(PCVideo::fillMemory(bytes, vga, base + 1, 0x4321, 2, 317));
+    assert(bytes[0] == 0x5a && bytes[1] == 0x21 && bytes[2] == 0x43 && bytes[635] == 0x5a);
+    assert(!PCVideo::fillMemory(bytes, vga, base + 65535, 0, 2, 1));
+    assert(!PCVideo::fillMemory(bytes, vga, base - 1, 0, 1, 1));
+    assert(!PCVideo::fillMemory(bytes, vga, base, 0, 0, 1));
+    assert(!PCVideo::fillMemory(bytes, vga, base, 0, 1, -1));
+    assert(!PCVideo::fillMemory(bytes, vga, base, 0, 2, 0x7fffffff));
+  }
+}
+
 static void testDSP() {
   PCAudio a;
   assert(a.begin(10000));
@@ -140,6 +165,6 @@ static void testQueue() {
 }
 
 int main() {
-  testVGA(); testDSP(); testDMA(); testAdLib(); testQueue();
+  testVGA(); testVideoMemory(); testDSP(); testDMA(); testAdLib(); testQueue();
   puts("VGA DAC/registers, DSP, DMA/IRQ, OPL2 and concurrent audio queue: PASS");
 }

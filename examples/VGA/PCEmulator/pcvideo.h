@@ -68,6 +68,41 @@ public:
     }
   }
   uint8_t const * color(unsigned index) const { return palette + 3 * (index & mask); }
+
+  // Shared 64 KiB backing store: packed VGA at A0000h or legacy at B0000h.
+  // One offset check per word, including safe odd-address accesses. Open-bus
+  // bytes at either edge must not overrun the internal allocation.
+  static uint8_t readMemory8(uint8_t const * memory, bool vga, int address) {
+    uint32_t offset = uint32_t(address) - (vga ? 0xa0000u : 0xb0000u);
+    return offset < 65536 ? memory[offset] : 0xff;
+  }
+  static uint16_t readMemory16(uint8_t const * memory, bool vga, int address) {
+    uint32_t offset = uint32_t(address) - (vga ? 0xa0000u : 0xb0000u);
+    if (offset < 65535) return memory[offset] | (uint16_t(memory[offset + 1]) << 8);
+    if (offset == 65535) return memory[offset] | 0xff00;
+    if (offset == UINT32_MAX) return 0xff | (uint16_t(memory[0]) << 8);
+    return 0xffff;
+  }
+  static void writeMemory8(uint8_t * memory, bool vga, int address, uint8_t value) {
+    uint32_t offset = uint32_t(address) - (vga ? 0xa0000u : 0xb0000u);
+    if (offset < 65536) memory[offset] = value;
+  }
+  static void writeMemory16(uint8_t * memory, bool vga, int address, uint16_t value) {
+    uint32_t offset = uint32_t(address) - (vga ? 0xa0000u : 0xb0000u);
+    if (offset < 65535) { memory[offset] = value; memory[offset + 1] = value >> 8; }
+    else if (offset == 65535) memory[offset] = value;
+    else if (offset == UINT32_MAX) memory[0] = value >> 8;
+  }
+  static bool fillMemory(uint8_t * memory, bool vga, int address, uint16_t value, int width, int count) {
+    uint32_t offset = uint32_t(address) - (vga ? 0xa0000u : 0xb0000u);
+    if ((width != 1 && width != 2) || count < 0 || offset >= 65536
+        || uint32_t(count) > (65536 - offset) / width) return false;
+    unsigned bytes = width * count;
+    auto dst = memory + offset;
+    if (width == 1 || uint8_t(value) == uint8_t(value >> 8)) memset(dst, uint8_t(value), bytes);
+    else for (unsigned i = 0; i < bytes; i += 2) { dst[i] = value; dst[i + 1] = value >> 8; }
+    return true;
+  }
 private:
   uint8_t seq[256], gc[256], attr[32], palette[768];
   uint8_t seqIndex, gcIndex, attrIndex, readIndex, writeIndex;
