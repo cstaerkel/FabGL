@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run isolated Xtensa firmware under Espressif QEMU; never report board FPS."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,8 @@ args = parser.parse_args()
 if not 1 <= args.runs <= 10:
     parser.error("--runs must be between 1 and 10")
 root = Path(__file__).resolve().parents[1]
+source_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+source_dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=root))
 output = args.output.resolve()
 output.mkdir(parents=True, exist_ok=True)
 qemu = str(Path(args.qemu).resolve())
@@ -81,8 +84,9 @@ medians = {workload: {key: statistics.median(run[workload][key] for run in recor
 report = {
     "scope": "Isolated ESP32/Xtensa CPU code; not full MicroDOS and not real hardware timing/FPS",
     "qemu": version, "timer_model": "-icount shift=0,align=off,sleep=off; virtual instruction-based time",
-    "host": platform.platform(), "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
-    "source_tree_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=root)),
+    "host": platform.platform(), "source_commit": source_commit,
+    "source_tree_dirty": source_dirty,
+    "firmware_sha256": hashlib.sha256((build / "firmware.bin").read_bytes()).hexdigest(),
     "runs": records, "medians": medians,
 }
 (output / "results.json").write_text(json.dumps(report, indent=2) + "\n")

@@ -23,6 +23,7 @@ static PCAudio audio;
 static bool diagnostic, dosExit, dosSuccess;
 static uint8_t picMask;
 static uint64_t simulatedMicros;
+static char const * previewPath;
 static void out(void *, int port, uint8_t value) {
   if (diagnostic && PCAudio::handles(port)) { audio.write(port, value, simulatedMicros); return; }
   if (port == 0x21) picMask = value;
@@ -55,7 +56,19 @@ static bool fill(void *, int addr, uint16_t value, int width, int count) {
   return active && video.mode12() ? video.fillPlanar(addr, value, width, count) : PCVideo::fillMemory(vram, active, addr, value, width, count);
 }
 static bool interrupt(void *, int num) {
-  if (diagnostic && num == 0x16) { i8086::setAX(0x3920); return true; }
+  if (diagnostic && num == 0x16) {
+    if (previewPath && active && video.mode12()) {
+      auto file = fopen(previewPath, "wb"); assert(file);
+      fprintf(file, "P6\n640 480\n255\n");
+      for (unsigned y = 0; y < 480; ++y) for (unsigned x = 0; x < 640; ++x) {
+        auto rgb = video.displayColor(video.pixel(x, y));
+        uint8_t physical[3] = {uint8_t((rgb[0] >> 4) * 85), uint8_t((rgb[1] >> 4) * 85), uint8_t((rgb[2] >> 4) * 85)};
+        fwrite(physical, 1, 3, file);
+      }
+      fclose(file);
+    }
+    i8086::setAX(0x3920); return true;
+  }
   if (diagnostic && num == 0x21) {
     auto vector = ram + i8086::AL() * 4;
     switch (i8086::AH()) {
@@ -101,6 +114,7 @@ static void program(uint8_t const * bytes, unsigned size) {
   assert(i8086::halted());
 }
 int main(int argc, char ** argv) {
+  if (argc > 2) previewPath = argv[2];
   for (unsigned y = 0; y < 480; ++y) rows[y] = y < 200 ? vram + y * 320 : highFrame + (y - 200) * 320;
   memcpy(ram + 0xf0100, rom, sizeof(rom));
   const uint8_t jump[] = {0xea, 0x00, 0x01, 0x00, 0xf0};
