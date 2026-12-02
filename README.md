@@ -12,12 +12,12 @@ See the [build and compatibility guide](examples/VGA/PCEmulator/README.md) and
 Firmware builds and automated tests run in GitHub Actions. Physical TTGO VGA,
 audio stability and real-board performance still require hardware testing.
 
-The original upstream project information follows:
-
 ![Software-rendered VGA mode 12h diagnostic](.github/images/vga12-diagnostic.png)
 
 640×480 software framebuffer from the DOS diagnostic. This is not a physical
 TTGO screen capture.
+
+The original upstream project information follows:
 
 # > **ARCHIVED UPSTREAM REPOSITORY**
 > This repository is archived and no longer actively maintained. Development continues on **[FabGL2](https://github.com/fdivitto/FabGL2)**.

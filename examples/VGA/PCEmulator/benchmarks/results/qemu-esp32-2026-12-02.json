@@ -1,0 +1,123 @@
+{
+  "scope": "Isolated ESP32/Xtensa CPU code; not full MicroDOS and not real hardware timing/FPS",
+  "qemu": "QEMU emulator version 9.2.2 (esp_develop_9.2.2_20261109)",
+  "timer_model": "-icount shift=0,align=off,sleep=off; virtual instruction-based time",
+  "host": "macOS-27.0.1-arm64-arm-64bit",
+  "source_commit": "39151e47dabaf7a8fcd2b7d4e829b210193c77a1",
+  "source_tree_dirty": false,
+  "firmware_sha256": "ab56dc4e6047cb7046bb34d0813aca33be3a369766bfe0ee5f58b40b0ece5d02",
+  "runs": [
+    {
+      "rep_stosb_32x64000": {
+        "reference_us": 96523.0,
+        "bulk_us": 661.0,
+        "ratio": 146.026
+      },
+      "rep_movsb_ram_32x64000": {
+        "reference_us": 100630.0,
+        "bulk_us": 14392.0,
+        "ratio": 6.992
+      },
+      "mode12_decode_16x480lines": {
+        "us": 17294.0,
+        "us_per_frame": 1080.875,
+        "checksum": 0.0
+      },
+      "opl2_16000_samples": {
+        "us": 117784.0,
+        "checksum": 154.0
+      },
+      "opl2_idle_16000_samples": {
+        "reference_us": 114593.0,
+        "us": 400.0,
+        "ratio": 286.483,
+        "fm_running": 0.0,
+        "checksum": 0.0
+      }
+    },
+    {
+      "rep_stosb_32x64000": {
+        "reference_us": 96523.0,
+        "bulk_us": 661.0,
+        "ratio": 146.026
+      },
+      "rep_movsb_ram_32x64000": {
+        "reference_us": 100630.0,
+        "bulk_us": 14393.0,
+        "ratio": 6.992
+      },
+      "mode12_decode_16x480lines": {
+        "us": 17294.0,
+        "us_per_frame": 1080.875,
+        "checksum": 0.0
+      },
+      "opl2_16000_samples": {
+        "us": 117784.0,
+        "checksum": 154.0
+      },
+      "opl2_idle_16000_samples": {
+        "reference_us": 114594.0,
+        "us": 400.0,
+        "ratio": 286.485,
+        "fm_running": 0.0,
+        "checksum": 0.0
+      }
+    },
+    {
+      "rep_stosb_32x64000": {
+        "reference_us": 96523.0,
+        "bulk_us": 661.0,
+        "ratio": 146.026
+      },
+      "rep_movsb_ram_32x64000": {
+        "reference_us": 100630.0,
+        "bulk_us": 14392.0,
+        "ratio": 6.992
+      },
+      "mode12_decode_16x480lines": {
+        "us": 17294.0,
+        "us_per_frame": 1080.875,
+        "checksum": 0.0
+      },
+      "opl2_16000_samples": {
+        "us": 117784.0,
+        "checksum": 154.0
+      },
+      "opl2_idle_16000_samples": {
+        "reference_us": 114593.0,
+        "us": 400.0,
+        "ratio": 286.483,
+        "fm_running": 0.0,
+        "checksum": 0.0
+      }
+    }
+  ],
+  "medians": {
+    "rep_stosb_32x64000": {
+      "reference_us": 96523.0,
+      "bulk_us": 661.0,
+      "ratio": 146.026
+    },
+    "rep_movsb_ram_32x64000": {
+      "reference_us": 100630.0,
+      "bulk_us": 14392.0,
+      "ratio": 6.992
+    },
+    "mode12_decode_16x480lines": {
+      "us": 17294.0,
+      "us_per_frame": 1080.875,
+      "checksum": 0.0
+    },
+    "opl2_16000_samples": {
+      "us": 117784.0,
+      "checksum": 154.0
+    },
+    "opl2_idle_16000_samples": {
+      "reference_us": 114593.0,
+      "us": 400.0,
+      "ratio": 286.483,
+      "fm_running": 0.0,
+      "checksum": 0.0
+    }
+  }
+}

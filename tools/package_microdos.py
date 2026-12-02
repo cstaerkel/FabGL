@@ -19,6 +19,7 @@ for name in ("firmware.bin", "bootloader.bin", "partitions.bin"):
     shutil.copyfile(build / name, output / name)
 shutil.copyfile(boot_app, output / "boot_app0.bin")
 example = root / "examples/VGA/PCEmulator"
+shutil.copyfile(example / "benchmarks/results/qemu-esp32-2026-12-02.json", output / "qemu-benchmark-results.json")
 for source, name in (
     (root / "COPYING", "COPYING.GPL-3.0.txt"),
     (root / "LICENSE", "NOTICE.FabGL.txt"),

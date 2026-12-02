@@ -81,6 +81,31 @@ Espressif documents classic ESP32 I2S as unsupported in
 and in its [newer emulator](https://github.com/espressif/esp-emulator/blob/main/docs/guides/FEATURES.md).
 That prevents validating the full FabGL VGA/audio path with these emulators.
 
+## Recorded QEMU results — 2026-12-02
+
+Three runs using Espressif QEMU `esp_develop_9.2.2_20261109`, native macOS ARM64,
+with the instruction-based timer configuration above. The measured firmware
+sources are commit `39151e47`; the [raw JSON](benchmarks/results/qemu-esp32-2026-12-02.json)
+records all runs, a clean source snapshot and the firmware SHA-256 hash.
+
+| Isolated workload | Reference QEMU µs | Optimized QEMU µs | Emulated ratio |
+| --- | ---: | ---: | ---: |
+| 32 × 64,000-byte video fills (`REP STOSB`) | 96,523 | 661 | 146.03× |
+| 32 × 64,000-byte RAM copies (`REP MOVSB`) | 100,630 | 14,392 | 6.99× |
+| 16 × 480 packed mode-12 scanline decodes | — | 17,294 | — |
+| 16,000 active OPL2 samples, one keyed voice | — | 117,784 | — |
+| 16,000 fully silent OPL2 samples, idle gate off/on | 114,593 | 400 | 286.48× |
+
+Values are medians, with at most a 1 µs variation across the three runs.
+The decoder workload repeats one internal packed input row: it measures the
+conversion kernel, not complete frames or ISR deadlines. The silent audio
+comparison produces zero samples on both paths; release tails are completed
+before either measurement. Active synthesis still has its normal cost.
+
+**These large ratios apply only to these isolated QEMU workloads.** They do not
+establish real-board speedups, aggregate emulator performance, VGA refresh rate,
+or stability with simultaneous video/audio/SD activity. No FPS is inferred.
+
 ## Physical-board comparison
 
 Use `microdos-profile` and repeat the same DOS workload with `microdos-reference`.
