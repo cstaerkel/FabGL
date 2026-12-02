@@ -18,6 +18,38 @@ boot_app = core / "packages/framework-arduinoespressif32/tools/partitions/boot_a
 for name in ("firmware.bin", "bootloader.bin", "partitions.bin"):
     shutil.copyfile(build / name, output / name)
 shutil.copyfile(boot_app, output / "boot_app0.bin")
+example = root / "examples/VGA/PCEmulator"
+for source, name in (
+    (root / "COPYING", "COPYING.GPL-3.0.txt"),
+    (root / "LICENSE", "NOTICE.FabGL.txt"),
+    (example / "LICENSE.palette", "COPYING.LGPL-3.0.txt"),
+    (example / "src/emu8950/LICENSE", "LICENSE.emu8950.txt"),
+):
+    shutil.copyfile(source, output / name)
+(output / "NOTICE.i8086.txt").write_text("""The 8086 interpreter is based on:
+8086tiny, Copyright 2013-14 Adrian Cable (adrian.cable@gmail.com)
+8086tiny plus Revision 1.34, Copyright 2014 Julian Olds
+Changes by Fabrizio Di Vittorio and this fork; see corresponding source files.
+Original portions are MIT licensed:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+""", encoding="utf-8")
 subprocess.run([
     sys.executable, str(esptool), "--chip", "esp32", "merge_bin",
     "-o", str(output / "microdos-flash.bin"),
