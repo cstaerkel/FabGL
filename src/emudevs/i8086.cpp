@@ -117,6 +117,7 @@ i8086::ReadPort           i8086::s_readPort;
 i8086::WritePort          i8086::s_writePort;
 i8086::WriteVideoMemory8  i8086::s_writeVideoMemory8;
 i8086::VideoMemoryFill    i8086::s_videoMemoryFill = nullptr;
+bool                     i8086::s_fastRAMStrings = true;
 i8086::WriteVideoMemory16 i8086::s_writeVideoMemory16;
 i8086::ReadVideoMemory8   i8086::s_readVideoMemory8;
 i8086::ReadVideoMemory16  i8086::s_readVideoMemory16;
@@ -1660,6 +1661,43 @@ void i8086::stepEx(uint8_t const * opcode_stream)
         }
       }
       int32_t seg = seg_override_en ? seg_override : REG_DS;
+      // RAM-only REP strings have no device side effects. Preserve the bytewise
+      // path for segment wrap, backwards transfers, VGA, and forward overlaps
+      // that intentionally propagate a value (memmove would change semantics).
+      if (s_fastRAMStrings && rep_override_en && !FLAG_DF && regs16[REG_CX] >= 16) {
+        unsigned width = i_w ? 2 : 1, bytes = unsigned(regs16[REG_CX]) * width;
+        unsigned src = 16 * regs16[seg] + regs16[REG_SI];
+        unsigned dst = 16 * regs16[REG_ES] + regs16[REG_DI];
+        auto flat = [bytes](unsigned address) {
+          return (address <= 0xa0000u && bytes <= 0xa0000u - address)
+              || (address >= 0xc0000u && address <= 0x100000u && bytes <= 0x100000u - address);
+        };
+        bool sourceOK = unsigned(regs16[REG_SI]) + bytes <= 0x10000u && flat(src);
+        bool destOK = unsigned(regs16[REG_DI]) + bytes <= 0x10000u && flat(dst);
+        bool done = false;
+        if (extra == 0 && sourceOK && destOK && (dst <= src || dst >= src + bytes)) {
+          memmove(s_memory + dst, s_memory + src, bytes);
+          done = true;
+        } else if (extra == 1 && destOK) {
+          uint16_t value = regs16[REG_AX];
+          if (width == 1 || uint8_t(value) == uint8_t(value >> 8)) memset(s_memory + dst, uint8_t(value), bytes);
+          else for (unsigned i = 0; i < bytes; i += 2) { s_memory[dst + i] = value; s_memory[dst + i + 1] = value >> 8; }
+          done = true;
+        } else if (extra == 2 && sourceOK) {
+          unsigned last = src + bytes - width;
+          if (width == 1) regs8[REG_AL] = s_memory[last];
+          else regs16[REG_AX] = uint16_t(s_memory[last]) | (uint16_t(s_memory[last + 1]) << 8);
+          done = true;
+        }
+        if (done) {
+          PSRAM_WORKAROUND2;
+          if (!(extra & 1)) regs16[REG_SI] += bytes;
+          if (!(extra & 2)) regs16[REG_DI] += bytes;
+          regs16[REG_CX] = 0;
+          ++reg_ip;
+          return;
+        }
+      }
       if (i_w) {
         const int dec = (2 * FLAG_DF - 1) * 2;
         for (int32_t i = rep_override_en ? regs16[REG_CX] : 1; i; --i) {

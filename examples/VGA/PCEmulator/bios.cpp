@@ -1256,13 +1256,14 @@ void BIOS::diskHandler_HDExit(uint8_t err, bool setErrStat)
 
 void BIOS::videoHandlerEntry()
 {
+  if (m_machine->planarVideo() && i8086::AH() != 0) { planarVideoHandler(); return; }
   auto ga = m_machine->graphicsAdapter();
   auto fb = m_machine->frameBuffer();
 
   switch (i8086::AH()) {
 
     case 0x00:
-      m_machine->prepareVideoMode(i8086::AL());
+      i8086::setAL(m_machine->prepareVideoMode(i8086::AL()));
       break;
 
     case 0x0d:
@@ -1316,4 +1317,11 @@ void BIOS::videoHandlerEntry()
       break;
 
   }
+}
+
+
+#include "planarbios.h"
+void BIOS::planarVideoHandler()
+{
+  if (handlePlanarBIOS(m_machine->videoAdapter(), m_memory)) m_machine->refreshVideoPalette();
 }

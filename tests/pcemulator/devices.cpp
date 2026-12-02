@@ -1,5 +1,6 @@
 #include "pcvideo.h"
 #include "pcaudio.h"
+#include "emudevs/vgapixels.h"
 #include <assert.h>
 #include <stdio.h>
 #include <thread>
@@ -66,6 +67,73 @@ static void testVideoMemory() {
     assert(!PCVideo::fillMemory(bytes, vga, base, 0, 1, -1));
     assert(!PCVideo::fillMemory(bytes, vga, base, 0, 2, 0x7fffffff));
   }
+}
+
+static void testPlanar() {
+  static uint8_t planes[4 * 65536];
+  alignas(4) static uint8_t packed[480 * 320];
+  static uint8_t * rows[480];
+  for (unsigned y = 0; y < 480; ++y) rows[y] = packed + y * 320;
+  PCVideo v; v.prepareMode12(planes, rows);
+  auto gc = [&](unsigned r, unsigned d) { v.write(0x3ce, r); v.write(0x3cf, d); };
+  auto map = [&](unsigned d) { v.write(0x3c4, 2); v.write(0x3c5, d); };
+  assert(v.mode12() && v.planarReady());
+  assert(v.displayColor(6)[0] == 42 && v.displayColor(6)[1] == 21);
+  assert(v.displayColor(15)[0] == 63 && v.displayColor(15)[2] == 63);
+  v.writePlanar(0xa0000, 0x80);
+  assert(v.pixel(0, 0) == 15 && v.pixel(1, 0) == 0 && packed[0] == 0xf0);
+  map(1); v.writePlanar(0xa0000, 255);
+  assert(v.pixel(1, 0) == 1 && packed[0] == 0xf1);
+  gc(4, 3); assert(v.readPlanar(0xa0000) == 0x80); // Load all four latches.
+  map(15); gc(8, 15); v.writePlanar(0xa0000, 0);
+  assert(planes[0] == 0xf0 && planes[65536] == 0x80);
+  gc(5, 1); v.writePlanar(0xa0001, 0); // Mode 1 ignores CPU data/bit mask.
+  assert(planes[1] == 255 && planes[65537] == 0x80); // Writes did not reload latches.
+  gc(5, 2); gc(8, 255); v.writePlanar(0xa0002, 5);
+  for (unsigned x = 16; x < 24; ++x) assert(v.pixel(x, 0) == 5);
+  gc(5, 8); gc(2, 5); assert(v.readPlanar(0xa0002) == 255);
+  gc(2, 4); assert(v.readPlanar(0xa0002) == 0);
+  gc(7, 14); assert(v.readPlanar(0xa0002) == 255);
+  gc(5, 3); gc(0, 10); gc(3, 0x19); gc(8, 0xf0);
+  v.writePlanar(0xa0003, 1); // Mode 3 rotates mask, bypasses XOR/enable-set-reset.
+  assert(v.pixel(24, 0) == 10 && v.pixel(25, 0) == 5);
+  gc(5, 0); gc(3, 0); gc(8, 255); gc(1, 15); gc(0, 3);
+  v.writePlanar(0xa0004, 0);
+  assert(v.pixel(32, 0) == 3);
+  gc(1, 0); gc(3, 0x18); v.readPlanar(0xa0002); v.writePlanar(0xa0005, 255);
+  assert(v.pixel(40, 0) == 10); // XOR with color-5 latches.
+  map(1); gc(3, 0); gc(8, 255); v.writePlanar(0xa0008, 0x55);
+  v.readPlanar(0xa0008); gc(3, 8); v.writePlanar(0xa0008, 0xf0); assert(planes[8] == 0x50);
+  v.readPlanar(0xa0008); gc(3, 16); v.writePlanar(0xa0008, 15); assert(planes[8] == 0x5f);
+  gc(3, 1); v.writePlanar(0xa0008, 1); assert(planes[8] == 0x80);
+  map(0); v.writePlanar(0xa0008, 255); assert(planes[8] == 0x80); map(15);
+  v.writePlanar(0xaffff, 0x55); v.writePlanar(0xb0000, 0x99);
+  assert(v.readPlanar(0xb0000) == 255);
+  gc(3, 0); gc(5, 0); gc(1, 0); gc(8, 255);
+  assert(v.fillPlanar(0xa0000, 0, 2, 32768));
+  for (uint8_t b : packed) assert(b == 0);
+  map(1); assert(!v.fillPlanar(0xa0000, 0, 2, 32768)); map(15);
+  for (unsigned c = 0; c < 16; ++c) {
+    v.pixel(c, 479, c);
+    assert(v.pixel(c, 479) == c);
+    assert(((rows[479][c / 2] >> (c & 1 ? 0 : 4)) & 15) == c);
+  }
+  v.pixel(639, 479, 15); assert(v.pixel(639, 479) == 15 && rows[479][319] % 16 == 15);
+  v.pixel(640, 480, 15); assert(v.pixel(640, 480) == 0);
+  v.pixel(639, 479, 3, true); assert(v.pixel(639, 479) == 12);
+  uint8_t glyph[16]; memset(glyph, 0xaa, sizeof(glyph)); v.glyph(2, 1, glyph, 6);
+  assert(v.pixel(16, 16) == 6 && v.pixel(17, 16) == 0);
+  v.scroll(2, 16, 1, 32, 16, 4, true);
+  assert(v.pixel(16, 16) == 4 && v.pixel(16, 32) == 6);
+  v.scroll(2, 16, 1, 32, 16, 3, false);
+  assert(v.pixel(16, 16) == 6 && v.pixel(16, 32) == 3);
+  alignas(4) uint8_t output[640], source[320]; uint16_t pairs[256];
+  for (unsigned i = 0; i < 256; ++i) pairs[i] = (i >> 4) | ((i & 15) << 8);
+  for (unsigned i = 0; i < 320; ++i) source[i] = uint8_t(i);
+  fabgl::decodeVGA16Line(source, output, pairs);
+  for (unsigned i = 0; i < 640; ++i)
+    assert(output[i ^ 2] == ((source[i / 2] >> (i & 1 ? 0 : 4)) & 15));
+  puts("VGA mode 12h: four planes, latches, write modes 0-3/read modes 0-1, masks, mirror, BIOS helpers and scanline decode: PASS");
 }
 
 static void testDSP() {
@@ -142,6 +210,17 @@ static void testAdLib() {
   for (int i = 0; i < 16000; ++i) { int s = a.renderSample(memory); if (s < lo) lo = s; if (s > hi) hi = s; }
   assert(lo < -2 && hi > 2);
   printf("OPL2 waveform range: %d..%d\n", lo, hi);
+  reg(0xb0, 0x11);
+  for (int i = 0; i < 16000 * 10 && a.fmRunning(); ++i) a.renderSample(memory);
+  assert(!a.fmRunning());
+  for (int i = 0; i < 1000; ++i) assert(a.renderSample(memory) == 0);
+  a.setFMIdleOptimization(false); assert(a.fmRunning());
+  for (int i = 0; i < 1000; ++i) assert(a.renderSample(memory) == 0);
+  a.setFMIdleOptimization(true); assert(!a.fmRunning());
+  reg(0xb0, 0x31); assert(a.fmRunning());
+  bool restarted = false;
+  for (int i = 0; i < 16000; ++i) if (a.renderSample(memory)) restarted = true;
+  assert(restarted);
 }
 
 static void testQueue() {
@@ -166,6 +245,6 @@ static void testQueue() {
 }
 
 int main() {
-  testVGA(); testVideoMemory(); testDSP(); testDMA(); testAdLib(); testQueue();
+  testVGA(); testVideoMemory(); testPlanar(); testDSP(); testDMA(); testAdLib(); testQueue();
   puts("VGA DAC/registers, DSP, DMA/IRQ, OPL2 and concurrent audio queue: PASS");
 }

@@ -49,6 +49,7 @@ public:
   static void setMemory(uint8_t * memory) { s_memory = memory; }
   // Optional bulk REP STOS path. Return false to fall back to individual writes.
   static void setVideoMemoryFill(VideoMemoryFill callback) { s_videoMemoryFill = callback; }
+  static void setFastRAMStrings(bool enabled) { s_fastRAMStrings = enabled; }
 
   static void reset();
 
@@ -140,6 +141,7 @@ private:
   static WritePort          s_writePort;
   static WriteVideoMemory8  s_writeVideoMemory8;
   static VideoMemoryFill    s_videoMemoryFill;
+  static bool               s_fastRAMStrings;
   static WriteVideoMemory16 s_writeVideoMemory16;
   static ReadVideoMemory8   s_readVideoMemory8;
   static ReadVideoMemory16  s_readVideoMemory16;

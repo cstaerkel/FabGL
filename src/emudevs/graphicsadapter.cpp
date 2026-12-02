@@ -25,6 +25,7 @@
 
 
 #include "graphicsadapter.h"
+#include "vgapixels.h"
 
 
 
@@ -119,6 +120,7 @@ void GraphicsAdapter::setupEmulation(Emulation emulation)
     { false,    nullptr,  0,  0, 2,     drawScanline_PC_Graphics_HGC_720x348, VGA_720x350_70Hz,  -1,  -1 },
 
     { false, nullptr, 0, 0, 1, drawScanline_PC_Graphics_320x200_256Colors, QVGA_320x240_60Hz, 320, 200 },
+    { false, nullptr, 0, 0, 1, drawScanline_PC_Graphics_640x480_16Colors, VGA_640x480_60Hz, 640, 480 },
 
   };
 
@@ -144,6 +146,7 @@ GraphicsAdapter::GraphicsAdapter()
     m_emulation(Emulation::None),
     m_videoBuffer(nullptr),
     m_rawLUT(nullptr),
+    m_videoRows(nullptr),
     m_frameCounter(0),
     m_cursorRow(0),
     m_cursorCol(0),
@@ -257,6 +260,13 @@ void GraphicsAdapter::setupLUT()
       }
       break;
 
+    case Emulation::PC_Graphics_640x480_16Colors:
+      if (!m_rawLUT)
+        m_rawLUT = (uint8_t*) heap_caps_malloc(512, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+      memset(m_VGARawPalette, m_VGADCtrl.createRawPixel(RGB222(0, 0, 0)), 16);
+      memset(m_rawLUT, m_VGARawPalette[0], 512);
+      break;
+
     case Emulation::PC_Graphics_320x200_256Colors:
       if (!m_rawLUT)
         m_rawLUT = (uint8_t*) heap_caps_malloc(256, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
@@ -284,7 +294,7 @@ void GraphicsAdapter::setPCGraphicsBackgroundColorIndex(int colorIndex)
 {
   if (m_PCGraphicsBackgroundColorIndex != colorIndex) {
     m_PCGraphicsBackgroundColorIndex = colorIndex;
-    if (m_emulation != Emulation::PC_Graphics_320x200_256Colors)
+    if (m_emulation != Emulation::PC_Graphics_320x200_256Colors && m_emulation != Emulation::PC_Graphics_640x480_16Colors)
       setupLUT();
   }
 }
@@ -294,7 +304,7 @@ void GraphicsAdapter::setPCGraphicsForegroundColorIndex(int colorIndex)
 {
   if (m_PCGraphicsForegroundColorIndex != colorIndex) {
     m_PCGraphicsForegroundColorIndex = colorIndex;
-    if (m_emulation != Emulation::PC_Graphics_320x200_256Colors)
+    if (m_emulation != Emulation::PC_Graphics_320x200_256Colors && m_emulation != Emulation::PC_Graphics_640x480_16Colors)
       setupLUT();
   }
 }
@@ -304,7 +314,7 @@ void GraphicsAdapter::setPCGraphicsPaletteInUse(int paletteIndex)
 {
   if (m_PCGraphicsPaletteInUse != paletteIndex) {
     m_PCGraphicsPaletteInUse = paletteIndex;
-    if (m_emulation != Emulation::PC_Graphics_320x200_256Colors)
+    if (m_emulation != Emulation::PC_Graphics_320x200_256Colors && m_emulation != Emulation::PC_Graphics_640x480_16Colors)
       setupLUT();
   }
 }
@@ -644,8 +654,25 @@ void IRAM_ATTR GraphicsAdapter::drawScanline_PC_Graphics_HGC_720x348(void * arg,
 
 void GraphicsAdapter::setVGAPaletteEntry(int index, uint8_t red, uint8_t green, uint8_t blue)
 {
-  if (m_emulation == Emulation::PC_Graphics_320x200_256Colors && m_rawLUT)
-    m_rawLUT[index & 255] = m_VGADCtrl.createRawPixel(RGB222(red >> 4, green >> 4, blue >> 4));
+  if (!m_rawLUT) return;
+  uint8_t raw = m_VGADCtrl.createRawPixel(RGB222(red >> 4, green >> 4, blue >> 4));
+  if (m_emulation == Emulation::PC_Graphics_320x200_256Colors)
+    m_rawLUT[index & 255] = raw;
+  else if (m_emulation == Emulation::PC_Graphics_640x480_16Colors && index >= 0 && index < 16) {
+    m_VGARawPalette[index] = raw;
+    auto pairs = (uint16_t*) m_rawLUT;
+    for (unsigned i = 0; i < 16; ++i) {
+      pairs[index * 16 + i] = raw | (uint16_t(m_VGARawPalette[i]) << 8);
+      pairs[i * 16 + index] = m_VGARawPalette[i] | (uint16_t(raw) << 8);
+    }
+  }
+}
+
+void IRAM_ATTR GraphicsAdapter::drawScanline_PC_Graphics_640x480_16Colors(void * arg, uint8_t * dest, int scanLine)
+{
+  auto ga = (GraphicsAdapter*) arg;
+  auto src = ga->m_videoRows[scanLine];
+  decodeVGA16Line(src, dest, (uint16_t*)ga->m_rawLUT);
 }
 
 void IRAM_ATTR GraphicsAdapter::drawScanline_PC_Graphics_320x200_256Colors(void * arg, uint8_t * dest, int scanLine)

@@ -121,6 +121,7 @@ public:
   void diskHandlerEntry();
 
   void videoHandlerEntry();
+  void planarVideoHandler();
 
   void setDriveMediaType(int drive, MediaType media);
 

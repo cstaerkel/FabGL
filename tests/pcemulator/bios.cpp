@@ -2,12 +2,16 @@
 #include "emudevs/i8086.h"
 #include "pcvideo.h"
 #include "pcaudio.h"
+#include "planarbios.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 using fabgl::i8086;
 alignas(16) static uint8_t ram[0x110000];
-static uint8_t vram[65536];
+alignas(4) static uint8_t vram[65536];
+static uint8_t planes[4 * 65536];
+alignas(4) static uint8_t highFrame[280 * 320];
+static uint8_t * rows[480];
 static const uint8_t rom[] = {
 #include "biosrom.h"
 };
@@ -22,10 +26,12 @@ static uint64_t simulatedMicros;
 static void out(void *, int port, uint8_t value) {
   if (diagnostic && PCAudio::handles(port)) { audio.write(port, value, simulatedMicros); return; }
   if (port == 0x21) picMask = value;
+  if (active && (port == 0x3d4 || port == 0x3d5)) { video.write(port, value); return; }
   if (port >= 0x3c0 && port <= 0x3cf) {
     bool was = video.mode13();
     video.write(port, value);
     if (!was && video.mode13()) { active = true; ++mode13Count; }
+    if (video.planarReady() && !active) active = true;
     if (was && !video.mode13()) active = false;
   }
   if (port == 0x3d4) windex = value;
@@ -35,15 +41,19 @@ static void out(void *, int port, uint8_t value) {
 static uint8_t in(void *, int port) {
   if (diagnostic && PCAudio::handles(port)) return audio.read(port, simulatedMicros);
   if (port == 0x21) return picMask;
+  if (active && (port == 0x3d4 || port == 0x3d5)) return video.read(port);
   if (port >= 0x3c0 && port <= 0x3cf) return video.read(port);
   if (port == 0x3da) { video.read(port); return (++syncCount & 7) ? 9 : 0; }
   if (port == 0x3d5) return crtc[windex];
   return 0;
 }
-static uint8_t r8(void *, int addr) { return PCVideo::readMemory8(vram, active, addr); }
-static void w8(void *, int addr, uint8_t value) { PCVideo::writeMemory8(vram, active, addr, value); }
-static uint16_t r16(void *, int addr) { return PCVideo::readMemory16(vram, active, addr); }
-static void w16(void *, int addr, uint16_t value) { PCVideo::writeMemory16(vram, active, addr, value); }
+static uint8_t r8(void *, int addr) { return active && video.mode12() ? video.readPlanar(addr) : PCVideo::readMemory8(vram, active, addr); }
+static void w8(void *, int addr, uint8_t value) { if (active && video.mode12()) video.writePlanar(addr, value); else PCVideo::writeMemory8(vram, active, addr, value); }
+static uint16_t r16(void * c, int addr) { uint16_t lo = r8(c, addr); return lo | (uint16_t(r8(c, addr + 1)) << 8); }
+static void w16(void * c, int addr, uint16_t value) { w8(c, addr, value); w8(c, addr + 1, value >> 8); }
+static bool fill(void *, int addr, uint16_t value, int width, int count) {
+  return active && video.mode12() ? video.fillPlanar(addr, value, width, count) : PCVideo::fillMemory(vram, active, addr, value, width, count);
+}
 static bool interrupt(void *, int num) {
   if (diagnostic && num == 0x16) { i8086::setAX(0x3920); return true; }
   if (diagnostic && num == 0x21) {
@@ -57,7 +67,7 @@ static bool interrupt(void *, int num) {
         i8086::setES(vector[2] | (uint16_t(vector[3]) << 8)); break;
       case 0x09: {
         auto str = (char const *)(ram + i8086::DS() * 16 + i8086::DX());
-        dosSuccess = strncmp(str, "SB DMA1/IRQ5: PASS", 17) == 0;
+        dosSuccess = strncmp(str, "SB DMA1/IRQ5: PASS", 17) == 0 || strncmp(str, "VGA12: PASS", 11) == 0;
         break;
       }
       case 0x4c: dosExit = true; break;
@@ -75,9 +85,10 @@ static bool interrupt(void *, int num) {
     case 0xfb: bootRead = true; return true;
     case 0xfc:
       if (i8086::AH() == 0) {
-        if ((i8086::AL() & 0x7f) == 0x13) video.reset();
+        video.reset();
+        if ((i8086::AL() & 0x7f) == 0x12) { video.prepareMode12(planes, rows); video.rebuildMirror(); }
         active = false;
-      }
+      } else if (active && video.mode12()) handlePlanarBIOS(&video, ram);
       return true;
     default: return false;
   }
@@ -90,10 +101,12 @@ static void program(uint8_t const * bytes, unsigned size) {
   assert(i8086::halted());
 }
 int main(int argc, char ** argv) {
+  for (unsigned y = 0; y < 480; ++y) rows[y] = y < 200 ? vram + y * 320 : highFrame + (y - 200) * 320;
   memcpy(ram + 0xf0100, rom, sizeof(rom));
   const uint8_t jump[] = {0xea, 0x00, 0x01, 0x00, 0xf0};
   memcpy(ram + 0xffff0, jump, sizeof(jump));
   i8086::setMemory(ram); i8086::setCallbacks(nullptr, in, out, w8, w16, r8, r16, interrupt);
+  i8086::setVideoMemoryFill(fill);
   i8086::reset();
   for (int n = 0; !bootRead && n < 200000; ++n) i8086::step();
   assert(bootRead && ram[0x449] == 3 && !active);
@@ -120,8 +133,35 @@ int main(int argc, char ** argv) {
   for (int i = 0x8000; i < 0x8000 + 4000; i += 2) assert(vram[i] == 0 && vram[i + 1] == 7);
   const uint8_t identify[] = {0xb8, 0x00, 0x1a, 0xcd, 0x10, 0xf4};
   program(identify, sizeof(identify));
-  assert(i8086::AL() == 0x1a && i8086::BL() == 0x0c);
-  puts("BIOS ROM: boot initialization, 13h/93h/03h transitions, DAC services and MCGA identification: PASS");
+  assert(i8086::AL() == 0x1a && i8086::BL() == 0x08);
+  puts("BIOS ROM: boot initialization, 13h/93h/03h transitions, DAC services and VGA identification: PASS");
+  const uint8_t set12[] = {0xb8, 0x12, 0, 0xcd, 0x10, 0xf4};
+  program(set12, sizeof(set12));
+  assert(active && video.mode12() && ram[0x449] == 0x12 && ram[0x44a] == 80 && ram[0x484] == 29);
+  for (unsigned i = 0; i < sizeof(planes); ++i) assert(planes[i] == 0);
+  const uint8_t pixel12[] = {0xb9,0x7f,2, 0xba,0xdf,1, 0xb8,15,12, 0xcd,0x10, 0xb4,13, 0xcd,0x10, 0xf4};
+  program(pixel12, sizeof(pixel12));
+  assert(i8086::AL() == 15 && video.pixel(639,479) == 15 && (rows[479][319] & 15) == 15);
+  const uint8_t preserve12[] = {0xb8,0x92,0,0xcd,0x10,0xf4};
+  program(set13, sizeof(set13)); // Packed scanout reuses (and clears) the first 64 KiB.
+  program(preserve12, sizeof(preserve12));
+  assert(video.pixel(639,479) == 15 && (rows[479][319] & 15) == 15);
+  program(set12, sizeof(set12)); assert(video.pixel(639,479) == 0);
+  const uint8_t glyph12[] = {0xbb,14,0, 0xb9,1,0, 0xb8,'A',9, 0xcd,0x10, 0xf4};
+  program(glyph12, sizeof(glyph12));
+  unsigned font = (ram[0x10c] | (unsigned(ram[0x10d]) << 8)) + ((ram[0x10e] | (unsigned(ram[0x10f]) << 8)) << 4);
+  unsigned lit = 0;
+  for (unsigned y = 0; y < 16; ++y) for (unsigned x = 0; x < 8; ++x) {
+    unsigned expected = ram[font + 'A' * 16 + y] & (0x80 >> x) ? 14 : 0;
+    assert(video.pixel(x,y) == expected); if (expected) ++lit;
+  }
+  assert(lit > 0);
+  const uint8_t scroll12[] = {0xb8,1,6, 0xbb,0,2, 0xb9,0,0, 0xba,79,29, 0xcd,0x10, 0xf4};
+  program(scroll12, sizeof(scroll12)); assert(video.pixel(0,0) == 0 && video.pixel(0,479) == 2);
+  const uint8_t attr12[] = {0xb8,0,0x10, 0xbb,4,63, 0xcd,0x10, 0xb8,7,0x10, 0xcd,0x10, 0xf4};
+  program(attr12, sizeof(attr12)); assert(i8086::BH() == 63 && video.displayColor(4)[0] == 63);
+  program(set3, sizeof(set3)); assert(!active && ram[0x449] == 3);
+  puts("BIOS mode 12h: mode switch/preservation, last pixel, font, scroll and attribute palette: PASS");
   if (argc > 1) {
     auto file = fopen(argv[1], "rb"); assert(file);
     size_t size = fread(ram + 0x10100, 1, 0xff00, file); fclose(file); assert(size > 0);
@@ -140,6 +180,6 @@ int main(int argc, char ** argv) {
       i8086::step();
     }
     assert(dosExit && dosSuccess);
-    puts("MICRODOS.COM: executed with real CPU/BIOS and emulated DSP, DMA and IRQ5: PASS");
+    printf("DOS diagnostic %s: executed with real CPU/BIOS/devices: PASS\n", argv[1]);
   }
 }

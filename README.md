@@ -1,11 +1,18 @@
-# MicroDOS: FabGL PCEmulator für TTGO VGA32 1.4
+# MicroDOS: a FabGL PC emulator for TTGO VGA32 1.4
 
-Dieser Fork erweitert den ursprünglichen PCEmulator um VGA-Modus 13h,
-AdLib/OPL2 und eine grundlegende Sound-Blaster-2.0-Ausgabe.
-Build, unterstützte Funktionen, Tests und Grenzen stehen in der
-[MicroDOS-Anleitung](examples/VGA/PCEmulator/README.md).
+MicroDOS extends FabGL's original PCEmulator with VGA **640×480 in 16 colors**
+(mode 12h), **320×200 with 256 palette entries** (mode 13h), AdLib/OPL2 and
+basic Sound Blaster 2.0 audio. It targets the classic ESP32 with PSRAM.
 
-Die folgenden Angaben stammen aus dem Upstream-Projekt:
+The CPU core includes guarded bulk operations for RAM copies, fills and string
+loads, alongside accelerated video fills and buffered audio generation.
+
+See the [build and compatibility guide](examples/VGA/PCEmulator/README.md) and
+[performance measurements and limitations](examples/VGA/PCEmulator/PERFORMANCE.md).
+Firmware builds and automated tests run in GitHub Actions. Physical TTGO VGA,
+audio stability and real-board performance still require hardware testing.
+
+The original upstream project information follows:
 
 # > **ARCHIVED UPSTREAM REPOSITORY**
 > This repository is archived and no longer actively maintained. Development continues on **[FabGL2](https://github.com/fdivitto/FabGL2)**.

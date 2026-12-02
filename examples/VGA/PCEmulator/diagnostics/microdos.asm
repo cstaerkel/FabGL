@@ -2,6 +2,7 @@
 ; nasm -f bin microdos.asm -o MICRODOS.COM
 ; 8086 DOS diagnostic: VGA 13h color pattern, OPL2 tone, SB DMA1/IRQ5.
 bits 16
+cpu 8086
 org 0x100
 
 start:

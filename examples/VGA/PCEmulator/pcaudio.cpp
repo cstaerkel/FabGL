@@ -24,6 +24,7 @@ bool PCAudio::begin(uint32_t outputRate) {
 void PCAudio::reset() {
   if (opl) OPL_reset(opl);
   fmActive = false;
+  fmSilenceCheck = 0;
   fmPhase = pcmPhase = 0;
   oplIndex = timerControl = timerFlags = 0;
   memset(timerValue, 0, sizeof(timerValue));
@@ -111,7 +112,10 @@ void PCAudio::oplWrite(uint8_t value, uint64_t now) {
   }
   if (opl) OPL_writeReg(opl, oplIndex, value);
   if ((oplIndex >= 0xb0 && oplIndex <= 0xb8 && (value & 0x20))
-      || (oplIndex == 0xbd && (value & 0x1f))) fmActive = true;
+      || (oplIndex == 0xbd && (value & 0x1f)) || (oplIndex == 8 && (value & 0x80))) {
+    fmActive = true;
+    fmSilenceCheck = 0;
+  }
 }
 
 uint8_t PCAudio::oplStatus(uint64_t now) {
@@ -202,11 +206,18 @@ bool PCAudio::dmaSample(uint8_t const * memory) {
 
 int PCAudio::renderSample(uint8_t const * memory) {
   int fm = 0;
-  if (fmActive && opl) {
+  if ((fmActive || !fmIdleOptimization) && opl) {
     fmPhase += 49716;
     unsigned n = 0;
     while (fmPhase >= rate) { fmPhase -= rate; fm += OPL_calc(opl); ++n; }
     if (n) fm /= int(n * 256); // 16-bit OPL mix -> signed 8-bit
+    // Keep every release tail. Once all 18 envelopes are fully muted and no
+    // key/CSM source can retrigger them, stop the expensive idle synthesis.
+    if (fmIdleOptimization && !opl->slot_key_status && !opl->csm_mode && (++fmSilenceCheck & 255) == 0) {
+      bool silent = true;
+      for (unsigned i = 0; i < 18; ++i) if (opl->slot[i].eg_out < 0x1f0) silent = false;
+      if (silent) { fmActive = false; fmPhase = 0; }
+    }
   }
   if (playing && !paused) {
     pcmPhase += pcmRate;

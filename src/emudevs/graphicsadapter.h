@@ -76,6 +76,7 @@ public:
 
     // VGA packed pixels: 320x200, 256 DAC indices (physical RGB222).
     PC_Graphics_320x200_256Colors,
+    PC_Graphics_640x480_16Colors,
   };
 
 
@@ -88,6 +89,7 @@ public:
   bool enableVideo(bool value);
 
   void setVideoBuffer(void const * videoBuffer);
+  void setVideoRows(uint8_t * const * rows) { m_videoRows = rows; }
 
   // text modes methods
   void setCursorShape(int start, int end);
@@ -131,11 +133,15 @@ private:
 
   static void drawScanline_PC_Graphics_320x200_256Colors(void * arg, uint8_t * dest, int scanLine);
 
+  static void drawScanline_PC_Graphics_640x480_16Colors(void * arg, uint8_t * dest, int scanLine);
+
   VGADirectController m_VGADCtrl;
   Emulation           m_emulation;
   uint8_t const *     m_videoBuffer;
 
   uint8_t *           m_rawLUT;
+  uint8_t * const *   m_videoRows;
+  uint8_t             m_VGARawPalette[16];
 
   uint32_t            m_frameCounter;
 

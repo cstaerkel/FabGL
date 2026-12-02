@@ -541,6 +541,33 @@ int9_sysreq:
 ; ************************* INT 10h handler - video services
 
 int10:
+  ; Mode 12h graphics services use the host planar implementation.
+  push ds
+  push ax
+  mov ax, 0x40
+  mov ds, ax
+  cmp byte [vid_mode-bios_data], 0x12
+  pop ax
+  pop ds
+  jne int10_dispatch
+  cmp ah, 0x06
+  je int10_planar
+  cmp ah, 0x07
+  je int10_planar
+  cmp ah, 0x08
+  je int10_planar
+  cmp ah, 0x09
+  je int10_planar
+  cmp ah, 0x0a
+  je int10_planar
+  cmp ah, 0x0e
+  je int10_planar
+  cmp ah, 0x10
+  jne int10_dispatch
+int10_planar:
+  emu_video_handler
+  iret
+int10_dispatch:
   cmp  ah, 0x00 ; Set video mode
   je   int10_set_vm
   cmp  ah, 0x01 ; Set cursor shape
@@ -635,6 +662,8 @@ int10_set_vm:
   ; Check MCGA only video modes
   cmp   al, 0x11
   je    int10_set_vm_11
+  cmp   al, 0x12
+  je    int10_set_vm_12
   cmp   al, 0x13
   je    int10_set_vm_13
 
@@ -895,6 +924,50 @@ int10_set_vm_11:
 
 
   jmp   int10_set_vm_upd
+
+int10_set_vm_12:
+  ; 640x480, four planar bits per pixel, 80x30 text grid (8x16 glyphs).
+  mov word [vid_page_size-bios_data], 0xa000
+  mov dx, 0x3c2
+  mov al, 0xe3
+  out dx, al
+  mov dx, 0x3c4
+  mov ax, 0x0300
+  out dx, ax
+  mov ax, 0x0101
+  out dx, ax
+  mov ax, 0x0f02
+  out dx, ax
+  mov ax, 0x0003
+  out dx, ax
+  mov ax, 0x0604
+  out dx, ax
+  mov dx, 0x3ce
+  mov ax, 0x0000
+  out dx, ax
+  mov ax, 0x0001
+  out dx, ax
+  mov ax, 0x0003
+  out dx, ax
+  mov ax, 0x0004
+  out dx, ax
+  mov ax, 0x0005
+  out dx, ax
+  mov ax, 0x0506
+  out dx, ax
+  mov ax, 0x0f07
+  out dx, ax
+  mov ax, 0xff08
+  out dx, ax
+  push es
+  xor ax, ax
+  mov es, ax
+  mov word [es:4*0x43], vga_glyphs
+  mov word [es:4*0x43+2], 0xf000
+  pop es
+  mov bx, 80
+  mov cx, 0x101d
+  jmp int10_set_vm_upd
 
 int10_set_vm_13:
   mov word [vid_page_size-bios_data], 0xfa00
@@ -2333,7 +2406,7 @@ int10_vid_combination:
   jne   int10_vid_combination_done
 
   ;mov  bl, 0x0C  ; MCGA with colour display
-  mov   bl, 0x0c ; MCGA packed-pixel subset with analog color display
+  mov   bl, 0x08 ; VGA with analog color display (supported modes 12h/13h)
 
   mov   bh, 0  ; no inactive display
   mov   al, 0x1a
@@ -5268,6 +5341,8 @@ clear_screen:
   je   clear_gfx
   cmp  byte [vid_mode-bios_data], 6
   je   clear_gfx
+  cmp  byte [vid_mode-bios_data], 0x12
+  je   clear_gfx2
   cmp  byte [vid_mode-bios_data], 0x11
   je   clear_gfx2
   cmp  byte [vid_mode-bios_data], 0x13

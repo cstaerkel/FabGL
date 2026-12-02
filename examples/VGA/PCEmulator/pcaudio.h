@@ -29,6 +29,8 @@ public:
   bool irqRequested() const { return irqRequest; }
   void irqDelivered() { irqRequest = false; }
   uint32_t underruns() const { return __atomic_load_n(&underrunCount, __ATOMIC_RELAXED); }
+  bool fmRunning() const { return opl && (fmActive || !fmIdleOptimization); }
+  void setFMIdleOptimization(bool enabled) { fmIdleOptimization = enabled; }
 private:
   void dspWrite(uint8_t value);
   void reply(uint8_t value);
@@ -40,6 +42,8 @@ private:
   OPL * opl;
   uint32_t rate, fmPhase, pcmPhase;
   bool fmActive;
+  uint32_t fmSilenceCheck;
+  bool fmIdleOptimization = true;
   uint8_t oplIndex, timerValue[2], timerControl, timerFlags;
   uint64_t timerStart[2];
   uint16_t dmaAddress, dmaBaseAddress, dmaCount, dmaBaseCount;

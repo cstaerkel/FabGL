@@ -347,6 +347,7 @@ void sysReqCallback()
   }
 
   ibox.end();
+  WiFi.mode(WIFI_OFF); // Release internal RAM before VGA/PC emulation.
   PS2Controller::keyboard()->enableVirtualKeys(false, false); // don't use virtual keys
   machine->graphicsAdapter()->enableVideo(true);
 }

@@ -1,175 +1,174 @@
-# MicroDOS für TTGO VGA32 1.4
+# MicroDOS for TTGO VGA32 1.4
 
-Fork des [FabGL PCEmulators](https://github.com/fdivitto/FabGL/tree/master/examples/VGA/PCEmulator),
-Basis `484eeac5`. Ziel ist der klassische ESP32 mit PSRAM auf dem TTGO VGA32 1.4.
-Die vorhandene Konfigurationsoberfläche, SD-Laufwerksabbilder, PS/2-Eingabe und
-CGA-/Hercules-Modi bleiben die Grundlage.
+A fork of the [FabGL PCEmulator](https://github.com/fdivitto/FabGL/tree/master/examples/VGA/PCEmulator),
+based on commit `484eeac5`, for the classic ESP32 with PSRAM. The original setup
+interface, SD disk images, PS/2 input, CGA and Hercules modes remain available.
 
-**Stand:** Firmware für ESP32 erfolgreich gebaut; Gerätelogik, BIOS-ROM und
-CPU-Optimierung auf dem Entwicklungsrechner getestet. Bild, Ton, Laufzeit-Speicher
-und Geschwindigkeit auf dem echten TTGO sind noch nicht verifiziert.
+**Validation:** automated CPU, device, BIOS and rendering tests plus ESP32
+firmware builds. An isolated ESP32-target benchmark runs in Espressif QEMU.
+Physical VGA output, audio stability, runtime memory availability and performance
+on a real TTGO have not been verified. See [performance notes](PERFORMANCE.md).
 
-## Grafik
+## Graphics
 
-* VGA/MCGA-Modus **13h: 320×200, 256 Palettenindizes** mit linearem Speicher
-  ab `A000:0000`. Das Board gibt RGB222 aus: physisch maximal 64 verschiedene
-  Farben gleichzeitig. Die 6-Bit-DAC-Komponenten werden auf je 2 Bit reduziert.
-* DAC-Lese-/Schreibregister `3C7h–3C9h`, automatischer Indexüberlauf, PEL-Maske
-  `3C6h`, ausgewählte Sequencer-/GC-/Attributregister und BIOS-Palettenfunktionen.
-* Standard-VGA-Palette, BIOS-Pixellesen/-schreiben, Textausgabe im Grafikmodus
-  durch die vorhandenen BIOS-Routinen und Rückkehr in CGA-Textmodus.
-* `AL=93h` erhält beim erneuten Setzen von Modus 13h den Bildspeicher.
+| BIOS mode | Resolution | Colors | Guest memory |
+| --- | --- | --- | --- |
+| 12h | 640×480 | 16 simultaneous colors | Four 64 KiB VGA planes, A0000h aperture |
+| 13h | 320×200 | 256 palette entries | Linear A000:0000 framebuffer |
+| Original modes | CGA text/graphics and Hercules | As in upstream | Legacy B0000h/B8000h |
 
-Das ist eine **Packed-Pixel-Teilimplementierung**, keine vollständige VGA-Karte.
-EGA/VGA-Planarmodi, Modus 11h/12h, Mode X, VGA-Latches, Plane-Masken,
-Startadress-Scrolling und exaktes Rastertiming werden nicht unterstützt.
-Die BIOS-Erkennung meldet den MCGA-Farbdisplay-Code `0Ch`; auch MCGA-Modus 11h
-ist hier ausdrücklich nicht implementiert. Der bestehende BIOS-VSync-Ersatz
-bleibt synthetisch.
+The TTGO outputs RGB222: at most 64 distinct physical colors. VGA DAC components
+are reduced from 6 bits to 2 bits each. Mode 12h can therefore display all 16
+standard VGA colors simultaneously; mode 13h retains 256 programmable indices.
 
-Der bisherige interne 64-KiB-Videospeicher wird je nach Modus für CGA/Hercules
-oder VGA verwendet. Es entsteht kein zweiter großer Framebuffer. Während VGA
-aktiv ist, ist der Legacy-Bereich `B0000h–BFFFFh` nicht gleichzeitig verfügbar.
+Mode 12h implements sequencer plane masks, graphics-controller write modes 0–3,
+read modes 0–1, four latches, set/reset, rotate, AND/OR/XOR, bit masks, color
+compare and color-don't-care. Attribute palette mapping, color select, plane
+enable and the PEL mask feed the display palette. CRTC registers are readable
+and writable, but changing them does not reprogram display geometry.
+
+BIOS services include setting/clearing a mode, pixel read/write, mode-12 XOR
+pixels, 8×16 glyph output, teletype/cursor updates, scrolling windows, attribute
+palettes and DAC palettes. Only display page 0 is supported in mode 12h.
+Graphics glyph recognition (INT 10h/AH=08h) is not implemented and returns zero.
+`AL=92h`/`93h` preserve their respective video memory when setting a mode.
+
+This remains a partial VGA implementation: other EGA/VGA resolutions, mode 11h,
+Mode X, custom CRTC geometry, start-address scrolling, line compare/split screens
+and exact raster timing are unsupported. VSync polling remains synthetic.
+The BIOS reports the VGA color-display identifier `08h`.
+
+### Memory layout
+
+The existing 64 KiB internal allocation serves CGA/Hercules, mode 13h, or the
+first 200 packed scanlines of mode 12h. Mode 12h allocates another **89,600
+internal bytes** in seven 40-line blocks, plus a small row table and lookup
+metadata. The complete packed scanout image is 153,600 bytes. Small blocks avoid
+requiring one contiguous 150 KiB allocation; they are retained after leaving
+mode 12h to make subsequent switches predictable.
+
+The four complete VGA planes occupy **256 KiB of PSRAM** in the emulator core's
+reserved 2 MiB region, after the 1 MiB guest RAM allocation. Guest writes update
+an internal packed mirror; the VGA interrupt never reads PSRAM. Wi-Fi is stopped
+before emulation to release internal memory. If the extra internal blocks cannot
+be allocated, or there is insufficient headroom for DMA/driver allocations, a mode-12 request falls back to text mode 03h and logs the reason.
+A physical-board memory check is still necessary.
 
 ## Audio
 
-AdLib/OPL2 arbeitet an `388h/389h`, zusätzlich über die Sound-Blaster-Aliase
-`220h/221h` und `228h/229h`. Die YM3812-Synthese einschließlich Rhythmusmodus
-kommt aus dem MIT-lizenzierten `emu8950`. AdLib-Timer für Erkennung werden
-anhand der Host-Zeit nachgebildet.
+AdLib/OPL2 uses `388h/389h`, with Sound Blaster aliases at `220h/221h` and
+`228h/229h`. The MIT-licensed emu8950 core supplies YM3812 synthesis and rhythm
+voices. Detection timers use host time, and identification bits report OPL2.
 
-Die Sound-Blaster-Teilimplementierung verwendet **A220 I5 D1** und meldet
-DSP-Version 2.01. In DOS:
+Basic Sound Blaster output uses **A220 I5 D1**, reports DSP 2.01, and supports:
+
+* DSP reset/AA response, version/test queries, direct 8-bit DAC output.
+* Time constants, single-cycle DMA (`14h`), auto-init (`48h`/`1Ch`).
+* Pause/resume, exit auto-init, speaker control, IRQ5 and DMA channel 1.
+* DMA masking, counters, terminal count, auto-reload and 64 KiB address wrapping.
 
 ```dos
 SET BLASTER=A220 I5 D1 T3
 ```
 
-Unterstützt: DSP-Reset/AA-Antwort, Versionsabfrage, direkte 8-Bit-DAC-Ausgabe,
-Zeitkonstante, 8-Bit-Mono-DMA (`14h`), Auto-Init (`48h`/`1Ch`), Pause/Fortsetzen,
-Auto-Init beenden, Lautsprecher an/aus, IRQ5 und DMA-Kanal 1 einschließlich
-64-KiB-Adressüberlauf, Maskierung, Zähler und Auto-Reload.
+Recording, compressed ADPCM, high-speed commands, SB Pro stereo/mixer, SB16,
+16-bit DMA, MPU-401 and OPL3 are unsupported. FM, PCM and the original PC speaker
+mix into FabGL's mono DAC output, normally GPIO25, at 16 kHz. Higher guest sample
+rates are downsampled. FM synthesis pauses only after all released envelopes are
+muted, and resumes on a new key/rhythm/CSM trigger. The idle pause is not a
+cycle-accurate reproduction of a free-running silent OPL chip.
 
-Nicht implementiert: Aufnahme, komprimiertes ADPCM, Hochgeschwindigkeitsbefehle,
-SB-Pro-Stereo, Mixer, SB16/16-Bit-DMA, MPU-401 und OPL3. Spiele, die diese
-Funktionen voraussetzen, sind damit nicht kompatibel.
+## Build and flash
 
-FM und PCM werden mit dem vorhandenen PC-Speaker auf den FabGL-Mono-DAC
-(standardmäßig GPIO25) gemischt. Ausgabe standardmäßig mit 16 kHz. Höhere
-Gast-Abtastraten werden heruntergerechnet; native SB-44,1-kHz-Qualität wird
-nicht erreicht. Für gleichzeitiges FM und PCM gibt es noch keinen Hardware-
-Leistungsnachweis.
+Use Python, PlatformIO Core 6.1.18, and a C/C++ host compiler plus NASM for tests
+and BIOS/diagnostic changes. The project builds its own FabGL sources. The
+configuration pins Espressif32 6.7.0 / Arduino-ESP32 2.0.16; Arduino-ESP32 3.x
+is not supported by this FabGL version.
 
-## Bauen und aufspielen
-
-Benötigt werden Python, PlatformIO Core 6.1.18 sowie für Tests, BIOS und Diagnose
-NASM und ein C/C++-Compiler auf dem Entwicklungsrechner. Das Projekt bindet
-seine eigene FabGL-Kopie ein. Das Build-Profil pinnt
-Espressif32 6.7.0 / Arduino-ESP32 2.0.16; Arduino-ESP32 3.x ist für diese
-FabGL-Version nicht vorgesehen.
-
-Im Repository-Stamm:
+From the repository root:
 
 ```sh
 python3 -m pip install platformio==6.1.18
 pio run -e microdos
-pio run -e microdos -t upload --upload-port /dev/cu.DEIN_USB_PORT
-pio device monitor --baud 115200 --port /dev/cu.DEIN_USB_PORT
+pio run -e microdos -t upload --upload-port /dev/cu.YOUR_USB_PORT
+pio device monitor --baud 115200 --port /dev/cu.YOUR_USB_PORT
 ```
 
-Das Profil verwendet 240 MHz, 4-MB-Flash und die Huge-App-Partitionierung.
-**`BOARD_HAS_PSRAM` nicht aktivieren:** Der originale Emulator initialisiert und
-verwaltet PSRAM selbst. Das Board benötigt trotzdem physisches PSRAM.
-SD-Karte, VGA-Monitor, PS/2-Tastatur und ein bootfähiges, legal bezogenes
-DOS-Laufwerksabbild werden wie im originalen Emulator benötigt.
+The profile uses 240 MHz, 4 MiB flash and Huge App partitions. Do not define
+`BOARD_HAS_PSRAM`: the emulator initializes and manages physical PSRAM itself.
+An SD card with a bootable DOS disk image, a compatible VGA monitor and a PS/2
+keyboard are required. No DOS operating system or games are bundled.
 
-Der Build erzeugt `.pio/build/microdos/firmware.bin` (Anwendung, Offset `0x10000`),
-`bootloader.bin` und `partitions.bin`. Für eine Erstinstallation die Upload-
-Funktion verwenden; die einzelne Anwendung enthält keinen Bootloader.
+The application is `.pio/build/microdos/firmware.bin` at offset `0x10000`.
+Use PlatformIO upload for the first installation, or the combined image in the
+firmware ZIP. The standalone application does not include the bootloader.
 
-`python3 tools/package_microdos.py` erstellt nach dem Build ein ZIP mit einem
-zusammengefassten Flash-Image, Einzeldateien, DOS-Diagnose und Prüfsummen unter
-`.build/`. Das Skript benötigt die Python-Umgebung von PlatformIO/esptool.
-Die GitHub-Prüfung stellt dieses Paket ebenfalls als Build-Artefakt bereit.
+```sh
+python3 tools/package_microdos.py
+```
 
-BIOS nach Änderungen neu erzeugen:
+Run packaging in the PlatformIO/esptool Python environment. It creates a ZIP
+under `.build/` containing the combined flash image, individual binaries, DOS
+diagnostics, English instructions, license notices and SHA-256 checksums.
+Writing the combined image replaces firmware and stored device settings.
+GitHub Actions also publishes the ZIP as a build artifact.
+
+After changing the assembly BIOS:
 
 ```sh
 cd examples/VGA/PCEmulator
 sh cbios.sh
 ```
 
-## Tests
+## Tests and board diagnostics
 
 ```sh
 python3 tests/pcemulator/run.py
 python3 tests/pcemulator/run.py --sanitize
-nasm -f bin examples/VGA/PCEmulator/diagnostics/microdos.asm -o MICRODOS.COM
 ```
 
-Die Hosttests prüfen VGA-DAC/Register, DSP-Befehle, DMA/IRQ einschließlich
-Auto-Init und Randadressen, tatsächliche OPL2-Samples und den nebenläufigen
-Audio-Ringpuffer. Der echte 8086-Interpreter vergleicht den neuen REP-STOS-Pfad
-mit dem bisherigen Pfad, einschließlich Wortzugriffen, Rückwärtsrichtung und
-Segmentüberlauf. Ein weiterer Test führt das mitgelieferte BIOS-ROM aus und
-prüft Boot-Initialisierung, `13h/93h/03h`, DAC-Dienste und Display-Erkennung.
-Auch `MICRODOS.COM` wird mit dem echten Interpreter und BIOS ausgeführt;
-DOS-Aufrufe, Uhr und IRQ-Zustellung werden im Test ersetzt.
-Bei der CPU ist die Alignment-Prüfung ausgenommen, weil der ursprüngliche
-Interpreter unaligned Little-Endian-Zugriffe verwendet.
+Tests exercise VGA modes, palettes, planar latches/logic/masks, packed scanline
+ordering, DSP/DMA/IRQ, OPL2 samples and release/idle/retrigger behavior, concurrent
+audio queues, guarded CPU string operations and the generated BIOS ROM.
+The actual 8086 interpreter executes mode changes, preservation, glyph, pixel,
+scroll and palette services. RAM tests compare optimized and original paths for
+byte/word operations, overlaps, segment wrap, direction flags and register state.
+Alignment checking is disabled for the upstream interpreter's intentional
+unaligned little-endian accesses; other sanitizer checks remain enabled.
 
-Für den Boardtest `MICRODOS.COM` in das DOS-Laufwerksabbild kopieren und starten.
-Erwartet werden ein farbiges Muster, ein kurzer FM-Ton und anschließend ein
-PCM-Ton. Nach einer Taste kehrt das Programm in den Textmodus zurück und
-meldet den DSP-/DMA1-/IRQ5-Test. Die Meldung bestätigt **keine** hörbare Ausgabe;
-Farbmuster und beide Töne müssen am Gerät geprüft werden.
+Copy `MICRODOS.COM` into a DOS image and run it to check the mode-13 pattern,
+FM tone, PCM tone and DMA/IRQ status. Run `VGA12.COM` to inspect the 640×480
+16-color pattern, plane operations, BIOS glyphs and mode switching. On-device
+visual and audio checks are required; a software PASS does not prove a working
+physical VGA/audio signal.
 
-## Performance und Messung
-
-* Modus 13h verwendet interne RAM-Pixel und eine 256-Byte-Farb-Lookup-Tabelle.
-  Der Scanline-Interrupt schreibt vier Pixel pro ausgerichtetem DMA-Zugriff.
-* Große, vorwärts laufende `REP STOSB/STOSW`-Füllungen nutzen einen optionalen
-  Bulk-Callback. Ein 64.000-Byte-Fill benötigt damit einen Callback statt
-  64.000. Andere Adapter sowie Rückwärts-/Segmentüberlaufzugriffe behalten
-  ihren bisherigen Pfad.
-* Unveränderte CGA-Palettenwerte bauen die Lookup-Tabelle nicht erneut auf.
-  Bei unveränderter PEL-Maske aktualisiert eine VGA-DAC-Änderung nur einen Eintrag.
-* OPL wird am nativen Takt berechnet und auf die Ausgabe abgemittelt. Der teure
-  Sinc-Resampler entfällt. Vor dem ersten FM-Key-on entfällt auch die FM-Synthese.
-* Der DAC-Interrupt liest ausschließlich vorbereitete Samples aus internem RAM.
-  OPL, PSRAM-Zugriffe und Gast-DMA laufen im Emulator-Task. Ein 256-Sample-Ziel
-  entspricht etwa 16 ms Puffer bei 16 kHz. Lange Gastoperationen oder SD-Zugriffe
-  können trotzdem Unterläufe verursachen; diese werden gezählt.
-
-Der Hostbenchmark gibt einen Vergleich für die Bildschirmfüllung aus. Er ist
-**kein ESP32-FPS-/MIPS-Nachweis**. Für einen Vergleich am Board stehen zwei
-Profile mit denselben Funktionen zur Verfügung:
+## Performance profiling
 
 ```sh
 pio run -e microdos-profile -t upload
 pio device monitor -b 115200
-# Danach identischen DOS-Workload mit dem bisherigen Füllpfad vergleichen:
+# Repeat the same DOS workload with bulk video/RAM paths and the FM idle gate disabled:
 pio run -e microdos-reference -t upload
 ```
 
-Sie melden einmal pro Sekunde Interpreter-Schritte, Audio-Unterläufe und freien/
-größten internen Speicherblock. REP zählt weiterhin als ein Interpreter-Schritt;
-die Zählung ist keine emulierte Taktfrequenz. Belastbare Geschwindigkeit und
-Spielkompatibilität erfordern Messungen auf dem TTGO.
+Profiles report interpreter steps/s, audio underruns/s and free/largest internal
+memory blocks. REP still counts as one interpreter step, so this is not an
+emulated clock frequency or a workload-independent speed score. See
+[PERFORMANCE.md](PERFORMANCE.md) for measured workloads and QEMU limitations.
 
-## Herkunft und Lizenzen
+## Sources and licenses
 
-FabGL und die Erweiterungen stehen unter GPL-3.0-or-later; die ursprünglichen
-Copyright-Hinweise bleiben erhalten.
+FabGL and these extensions are GPL-3.0-or-later; original notices are retained.
 
-* [emu8950](https://github.com/digital-sound-antiques/emu8950), Commit
+* [emu8950](https://github.com/digital-sound-antiques/emu8950), commit
   `994824869af571414e75f2f6c17421f9df8e3d20`, Mitsutaka Okazaki, MIT.
-  Lokal wurde ein undefinierter Links-Shift eines negativen Werts durch
-  Multiplikation ersetzt. `OPL_newWithType` wählt YM3812 vor der Initialisierung
-  und vermeidet die für OPL2 unnötigen 512-KiB-Y8950-ADPCM-Allokationsversuche.
-  Lizenz unter `src/emu8950/LICENSE`.
-* Standardpalette aus [SeaBIOS](https://github.com/coreboot/seabios/blob/28aa46349b97ef0ebf742ae4fb9f9fad03578670/vgasrc/stdvgamodes.c),
+  Local changes fix a negative signed shift and add `OPL_newWithType` to avoid
+  unnecessary 512 KiB Y8950 ADPCM allocation attempts when creating OPL2.
+* VGA palette and mode-register references:
+  [SeaBIOS](https://github.com/coreboot/seabios/blob/28aa46349b97ef0ebf742ae4fb9f9fad03578670/vgasrc/stdvgamodes.c),
   Kevin O'Connor / LGPL VGABios developers, LGPL-3.0-or-later;
-  siehe `vgapalette.h` und `LICENSE.palette`.
-* [Creative Sound Blaster Hardware Programming Reference](https://ardent-tool.com/sound/Dev_Kit_SB_Series_Hardware_Programming_Ref_DSA0085515.pdf)
-  als Referenz für DSP-/DMA-Befehle.
+  see `vgapalette.h` and `LICENSE.palette`.
+* [FreeVGA graphics registers](https://web.stanford.edu/class/cs140/projects/pintos/specs/freevga/vga/graphreg.htm)
+  describes the planar read/write pipeline.
+* [Creative Sound Blaster hardware programming reference](https://ardent-tool.com/sound/Dev_Kit_SB_Series_Hardware_Programming_Ref_DSA0085515.pdf)
+  documents DSP/DMA commands.

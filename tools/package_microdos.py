@@ -64,31 +64,38 @@ subprocess.run([
     "-o", str(output / "MICRODOS.COM"),
 ], check=True)
 commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-(output / "ANLEITUNG.txt").write_text(f"""MicroDOS - TTGO VGA32 1.4 (klassischer ESP32 mit PSRAM)
+# Remove the previous generated German instructions from this output folder.
+(output / "ANLEITUNG.txt").unlink(missing_ok=True)
+subprocess.run(["nasm", "-f", "bin", str(example / "diagnostics/vga12.asm"), "-o", str(output / "VGA12.COM")], check=True)
+(output / "README.txt").write_text(f"""MicroDOS - TTGO VGA32 1.4 (classic ESP32 with PSRAM)
 
-Quellcode: https://github.com/cstaerkel/FabGL/tree/{commit}
-Anleitung: https://github.com/cstaerkel/FabGL/blob/{commit}/examples/VGA/PCEmulator/README.md
-Lizenz: GPL-3.0-or-later; enthaltene Drittanbieter siehe Quellcode.
+Source: https://github.com/cstaerkel/FabGL/tree/{commit}
+Guide: https://github.com/cstaerkel/FabGL/blob/{commit}/examples/VGA/PCEmulator/README.md
+License: GPL-3.0-or-later; bundled third-party notices are included.
 
-Softwaretests und Firmware-Build bestanden. Noch kein Nachweis am echten Board.
-VGA: Modus 13h, 256 Palettenindizes auf physischem RGB222 (64 Farben).
-Audio: AdLib/OPL2 und grundlegendes SB2 8-Bit-Mono, A220 I5 D1, DAC GPIO25.
+Firmware builds and software tests passed. Physical-board validation is pending.
+VGA: mode 12h (640x480, 16 colors) and mode 13h (320x200, 256 palette entries).
+The physical RGB222 output supports 64 distinct colors.
+Audio: AdLib/OPL2 and basic SB2 8-bit mono, A220 I5 D1, DAC GPIO25.
 
-Am einfachsten aus dem Quellcode mit 'pio run -e microdos -t upload' aufspielen.
-Alternativ mit esptool (Version 4.x) das zusammengefasste Image schreiben:
-esptool.py --chip esp32 --port DEIN_USB_PORT write_flash 0x0 microdos-flash.bin
+Recommended: build and upload using 'pio run -e microdos -t upload'.
+Alternatively, use esptool 4.x to write the combined image:
+esptool.py --chip esp32 --port YOUR_USB_PORT write_flash 0x0 microdos-flash.bin
 
-Das Image belegt Bootloader-, Partitionstabellen-, OTA- und Anwendungsbereiche.
-Vorhandene Firmware und gespeicherte Geraeteeinstellungen werden ersetzt.
-Das Programm benoetigt eine SD-Karte mit
-bootfaehigem DOS-Abbild; DOS und Spiele sind nicht im Paket enthalten.
+Writing the combined image replaces firmware and stored device settings.
+The program requires an SD card with a bootable DOS disk image.
+DOS and games are not included.
 
-MICRODOS.COM in das DOS-Abbild kopieren und starten. Farbmuster, FM-Ton und
-PCM-Ton pruefen. Eine Taste kehrt zum Textmodus mit DMA/IRQ-Status zurueck.
+Copy MICRODOS.COM and VGA12.COM into the DOS disk image and run them.
+Check the mode-13 pattern, FM tone, PCM tone, and mode-12 16-color stripes/text.
+Press a key to return to text mode and read the diagnostic status.
 SET BLASTER=A220 I5 D1 T3
 
-firmware.bin ist nur die Anwendung fuer Offset 0x10000.
-microdos-flash.bin ist das kombinierte Image fuer Offset 0x0.
+firmware.bin is the application only, for offset 0x10000.
+microdos-flash.bin is the combined image, for offset 0x0.
+Mode 12h needs an additional 89,600 internal display bytes plus metadata.
+An allocation failure falls back to text mode and logs the reason.
+QEMU benchmark times are not real-board FPS or timing measurements.
 """, encoding="utf-8")
 checksums = "".join(
     f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"

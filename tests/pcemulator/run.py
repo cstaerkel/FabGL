@@ -22,7 +22,7 @@ for source in (example / "src/emu8950").glob("*.c"):
     obj = build / (source.stem + ".o")
     run([cc, "-std=c99", "-O2", *sanitize, "-c", source, "-o", obj])
     objects.append(obj)
-run([cxx, "-std=c++17", "-O2", "-pthread", *sanitize, "-I", example,
+run([cxx, "-std=c++17", "-O2", "-pthread", *sanitize, "-I", example, "-I", root / "src",
      test / "devices.cpp", example / "pcaudio.cpp", *objects, "-o", build / "devices"])
 run([build / "devices"])
 # The upstream 8086 uses unaligned little-endian word accesses by design.
@@ -36,3 +36,6 @@ run([cxx, "-std=c++17", "-O2", *sanitize, "-fno-sanitize=alignment",
      *objects, "-o", build / "bios"])
 run(["nasm", "-f", "bin", example / "diagnostics/microdos.asm", "-o", build / "MICRODOS.COM"])
 run([build / "bios", build / "MICRODOS.COM"])
+
+run(["nasm", "-f", "bin", example / "diagnostics/vga12.asm", "-o", build / "VGA12.COM"])
+run([build / "bios", build / "VGA12.COM"])

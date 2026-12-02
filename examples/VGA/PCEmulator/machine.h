@@ -99,7 +99,10 @@ public:
   void setCOM2(SerialPort * serialPort);
 
   void run();
-  void prepareVideoMode(uint8_t mode);
+  uint8_t prepareVideoMode(uint8_t mode);
+  bool planarVideo() const { return m_vgaActive && m_video.mode12(); }
+  PCVideo * videoAdapter() { return &m_video; }
+  void refreshVideoPalette() { updateVGAPalette(); }
 
   void trigReset()                     { m_reset = true; }
 
@@ -227,6 +230,9 @@ private:
 
   PCVideo                  m_video;
   bool                     m_vgaActive = false;
+  uint8_t *                m_planarRows[480] = {};
+  uint8_t *                m_planarChunks[7] = {};
+  bool                     m_planarInitialized = false;
 
   // CGA
   uint8_t                  m_CGA6845SelectRegister;

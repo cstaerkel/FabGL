@@ -34,7 +34,47 @@ static void run(bool fast, int width, int count, int offset, bool backwards = fa
   assert(i8086::halted()); assert(i8086::CX() == 0);
   assert(i8086::DI() == uint16_t(offset + (backwards ? -1 : 1) * width * count));
 }
+static void ramString(bool fast, int opcode, int count, int sourceOffset, int destOffset,
+                      bool backwards = false, uint16_t sourceSegment = 0x2000, uint16_t destSegment = 0x2000) {
+  for (unsigned i = 0x20000; i < 0x60000; ++i) ram[i] = uint8_t(i * 13 + i / 256);
+  i8086::setMemory(ram); i8086::setCallbacks(nullptr, in, out, w8, w16, r8, r16, interrupt);
+  i8086::setFastRAMStrings(fast); i8086::reset();
+  const uint8_t code[] = { uint8_t(backwards ? 0xfd : 0xfc), 0xf9,
+    0xbe, uint8_t(sourceOffset), uint8_t(sourceOffset >> 8), 0xf3, uint8_t(opcode), 0xf4 };
+  memcpy(ram + 0x1000, code, sizeof(code));
+  i8086::setCS(0x100); i8086::setIP(0); i8086::setDS(sourceSegment); i8086::setES(destSegment);
+  i8086::setDI(destOffset); i8086::setAX(0x3c5a); i8086::setCX(count);
+  for (unsigned i = 0; !i8086::halted() && i < 12; ++i) i8086::step();
+  assert(i8086::halted() && i8086::CX() == 0 && i8086::flagCF());
+  int width = opcode & 1 ? 2 : 1;
+  if ((opcode & 0xfe) != 0xaa) assert(i8086::SI() == uint16_t(sourceOffset + (backwards ? -1 : 1) * width * count));
+  if ((opcode & 0xfe) != 0xac) assert(i8086::DI() == uint16_t(destOffset + (backwards ? -1 : 1) * width * count));
+}
+static void testRAMStrings() {
+  static uint8_t expected[0x40000];
+  for (int opcode : {0xa4, 0xa5, 0xaa, 0xab, 0xac, 0xad})
+    for (int count : {0, 1, 15, 16, 317, 32768})
+      for (int source : {0, 1, 64, 0xfff0})
+        for (int destination : {0, 1, 32, 0xfff0})
+          for (bool back : {false, true}) {
+            if (back && (count * (opcode & 1 ? 2 : 1) > source || count * (opcode & 1 ? 2 : 1) > destination)) continue;
+            ramString(false, opcode, count, source, destination, back);
+            memcpy(expected, ram + 0x20000, sizeof(expected));
+            uint16_t ax = i8086::AX();
+            ramString(true, opcode, count, source, destination, back);
+            assert(memcmp(expected, ram + 0x20000, sizeof(expected)) == 0 && i8086::AX() == ax);
+          }
+  for (int opcode : {0xa4, 0xa5}) {
+    ramString(false, opcode, 16000, 0, 0, false, 0x2000, 0x4000);
+    memcpy(expected, ram + 0x20000, sizeof(expected));
+    ramString(true, opcode, 16000, 0, 0, false, 0x2000, 0x4000);
+    assert(memcmp(expected, ram + 0x20000, sizeof(expected)) == 0);
+  }
+  i8086::setFastRAMStrings(true);
+  puts("RAM REP MOVS/STOS/LODS: byte/word, overlap propagation, segment wrap, DF, flags and registers: PASS");
+}
 int main() {
+  testRAMStrings();
   static uint8_t expected[sizeof(video)];
   for (int width : {1, 2}) for (int count : {0, 1, 15, 16, 317, 32768})
     for (int offset : {0, 1, 0x10, 0xfff0}) for (bool back : {false, true}) {

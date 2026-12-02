@@ -127,6 +127,7 @@ Machine::~Machine()
   m_soundGen.play(false);
   m_soundGen.detach(&m_pcAudio);
   m_soundGen.detach(&m_sinWaveGen);
+  for (auto chunk : m_planarChunks) free(chunk);
   free(s_videoMemory);
 }
 
@@ -154,6 +155,9 @@ void Machine::init()
   m_soundGen.attach(&m_pcAudio);
   if (!m_pcAudio.audio.begin(m_pcAudio.sampleRate()))
     printf("PCEmulator: OPL2 allocation failed, FM disabled\n");
+  #ifdef MICRODOS_DISABLE_FM_IDLE
+  m_pcAudio.audio.setFMIdleOptimization(false);
+  #endif
   m_pcAudio.setVolume(100);
   m_pcAudio.audio.service(s_memory, 256);
   m_pcAudio.enable(true);
@@ -174,6 +178,11 @@ void Machine::init()
 
   i8086::setCallbacks(this, readPort, writePort, writeVideoMemory8, writeVideoMemory16, readVideoMemory8, readVideoMemory16, interrupt);
   i8086::setMemory(s_memory);
+  #ifdef MICRODOS_DISABLE_RAM_STRINGS
+  i8086::setFastRAMStrings(false);
+  #else
+  i8086::setFastRAMStrings(true);
+  #endif
   #ifndef MICRODOS_DISABLE_VIDEO_FILL
   i8086::setVideoMemoryFill(fillVideoMemory);
   #else
@@ -436,6 +445,7 @@ void Machine::setCGA6845Register(uint8_t value)
 
 void Machine::setCGAMode()
 {
+  if (m_vgaActive) return;
   if ((m_CGAModeReg & CGA_MODECONTROLREG_ENABLED) == 0) {
 
     // video disabled
@@ -566,13 +576,15 @@ void Machine::writePort(void * context, int address, uint8_t value)
     m->m_pcAudio.audio.write(address, value, esp_timer_get_time());
     return;
   }
+  if (m->m_vgaActive && (address == 0x3d4 || address == 0x3d5)) { m->m_video.write(address, value); return; }
   if (address >= 0x3c0 && address <= 0x3cf) {
     bool wasMode13 = m->m_video.mode13();
     int changed = m->m_video.write(address, value);
     if (!wasMode13 && m->m_video.mode13()) m->setVGAMode();
+    if (m->m_video.planarReady() && !m->m_vgaActive) m->setVGAMode();
     if (wasMode13 && !m->m_video.mode13()) m->m_vgaActive = false;
     if (changed >= 0) m->updateVGAPalette(changed);
-    else if (changed == -2) m->updateVGAPalette();
+    else if (changed == -2 || changed == -3) m->updateVGAPalette();
     return;
   }
 
@@ -731,6 +743,7 @@ uint8_t Machine::readPort(void * context, int address)
 
   if (PCAudio::handles(address))
     return m->m_pcAudio.audio.read(address, esp_timer_get_time());
+  if (m->m_vgaActive && (address == 0x3d4 || address == 0x3d5)) return m->m_video.read(address);
   if (address >= 0x3c0 && address <= 0x3cf)
     return m->m_video.read(address);
 
@@ -929,38 +942,72 @@ bool Machine::COM2Interrupt(PC8250 * source, void * context)
 
 void Machine::writeVideoMemory8(void * context, int address, uint8_t value)
 {
-  PCVideo::writeMemory8(s_videoMemory, ((Machine*)context)->m_vgaActive, address, value);
+  auto m = (Machine*)context;
+  if (m->planarVideo()) m->m_video.writePlanar(address, value);
+  else PCVideo::writeMemory8(s_videoMemory, m->m_vgaActive, address, value);
 }
 
 void Machine::writeVideoMemory16(void * context, int address, uint16_t value)
 {
-  PCVideo::writeMemory16(s_videoMemory, ((Machine*)context)->m_vgaActive, address, value);
+  auto m = (Machine*)context;
+  if (m->planarVideo()) { m->m_video.writePlanar(address, value); m->m_video.writePlanar(address + 1, value >> 8); }
+  else PCVideo::writeMemory16(s_videoMemory, m->m_vgaActive, address, value);
 }
 
 uint8_t Machine::readVideoMemory8(void * context, int address)
 {
-  return PCVideo::readMemory8(s_videoMemory, ((Machine*)context)->m_vgaActive, address);
+  auto m = (Machine*)context;
+  return m->planarVideo() ? m->m_video.readPlanar(address) : PCVideo::readMemory8(s_videoMemory, m->m_vgaActive, address);
 }
 
 uint16_t Machine::readVideoMemory16(void * context, int address)
 {
-  return PCVideo::readMemory16(s_videoMemory, ((Machine*)context)->m_vgaActive, address);
+  auto m = (Machine*)context;
+  if (m->planarVideo()) { uint16_t lo = m->m_video.readPlanar(address); return lo | (uint16_t(m->m_video.readPlanar(address + 1)) << 8); }
+  return PCVideo::readMemory16(s_videoMemory, m->m_vgaActive, address);
 }
 
 bool Machine::fillVideoMemory(void * context, int address, uint16_t value, int width, int count)
 {
-  return PCVideo::fillMemory(s_videoMemory, ((Machine*)context)->m_vgaActive, address, value, width, count);
+  auto m = (Machine*)context;
+  if (m->planarVideo()) return m->m_video.fillPlanar(address, value, width, count);
+  return PCVideo::fillMemory(s_videoMemory, m->m_vgaActive, address, value, width, count);
 }
 
-void Machine::prepareVideoMode(uint8_t mode)
+uint8_t Machine::prepareVideoMode(uint8_t mode)
 {
-  mode &= 0x7f;
-  if (mode == 0x13) {
-    m_video.reset();
-    m_vgaActive = false; // BIOS GC05 write enables the display after blanking.
-  } else {
-    m_vgaActive = false;
+  m_graphicsAdapter.enableVideo(false);
+  m_vgaActive = false;
+  m_video.reset();
+  if ((mode & 0x7f) == 0x12) {
+    // Reuse the legacy 64 KiB allocation for the first 200 packed scanlines.
+    // Allocate the remaining 280 rows in small blocks to avoid requiring one
+    // contiguous 150 KiB internal allocation. No ISR ever accesses PSRAM.
+    for (unsigned i = 0; i < 7; ++i) {
+      if (!m_planarChunks[i]) m_planarChunks[i] = (uint8_t*)heap_caps_malloc(40 * 320, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      if (!m_planarChunks[i]) {
+        for (auto & chunk : m_planarChunks) { free(chunk); chunk = nullptr; }
+        printf("VGA mode 12h: insufficient internal RAM; using text mode 03h\n");
+        return 3;
+      }
+    }
+    // FabGL still needs DMA descriptors, scanline buffers and palette storage.
+    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 28 * 1024
+        || heap_caps_get_largest_free_block(MALLOC_CAP_DMA) < 20 * 1024) {
+      for (auto & chunk : m_planarChunks) { free(chunk); chunk = nullptr; }
+      printf("VGA mode 12h: insufficient DMA/display headroom; using text mode 03h\n");
+      return 3;
+    }
+    for (unsigned y = 0; y < 480; ++y)
+      m_planarRows[y] = y < 200 ? s_videoMemory + y * 320 : m_planarChunks[(y - 200) / 40] + ((y - 200) % 40) * 320;
+    // The emulator owns a 2 MiB PSRAM region on its core. Guest RAM occupies
+    // the first MiB; four 64 KiB VGA planes use the next 256 KiB.
+    auto planes = s_memory + RAM_SIZE;
+    if (!m_planarInitialized) { memset(planes, 0, 4 * 65536); m_planarInitialized = true; }
+    m_video.prepareMode12(planes, m_planarRows);
+    m_video.rebuildMirror();
   }
+  return mode;
 }
 
 void Machine::setVGAMode()
@@ -968,7 +1015,8 @@ void Machine::setVGAMode()
   m_vgaActive = true;
   m_frameBuffer = s_videoMemory;
   m_graphicsAdapter.setVideoBuffer(m_frameBuffer);
-  m_graphicsAdapter.setEmulation(GraphicsAdapter::Emulation::PC_Graphics_320x200_256Colors);
+  m_graphicsAdapter.setVideoRows(m_planarRows);
+  m_graphicsAdapter.setEmulation(m_video.mode12() ? GraphicsAdapter::Emulation::PC_Graphics_640x480_16Colors : GraphicsAdapter::Emulation::PC_Graphics_320x200_256Colors);
   updateVGAPalette();
   m_graphicsAdapter.enableVideo(true);
 }
@@ -976,6 +1024,13 @@ void Machine::setVGAMode()
 void Machine::updateVGAPalette(int index)
 {
   if (!m_vgaActive) return;
+  if (m_video.mode12()) {
+    for (unsigned i = 0; i < 16; ++i) {
+      auto rgb = m_video.displayColor(i);
+      m_graphicsAdapter.setVGAPaletteEntry(i, rgb[0], rgb[1], rgb[2]);
+    }
+    return;
+  }
   if (index >= 0 && m_video.read(0x3c6) == 255) {
     auto rgb = m_video.color(index);
     m_graphicsAdapter.setVGAPaletteEntry(index, rgb[0], rgb[1], rgb[2]);
