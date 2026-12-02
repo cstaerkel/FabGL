@@ -121,7 +121,8 @@ uint8_t PCAudio::oplStatus(uint64_t now) {
         && now - timerStart[i] >= (256u - timerValue[i]) * (i ? 320u : 80u))
       timerFlags |= flag;
   }
-  return timerFlags | (timerFlags ? 0x80 : 0x00);
+  // YM3812 identification bits distinguish OPL2 from OPL3 in DOS drivers.
+  return 0x06 | timerFlags | (timerFlags ? 0x80 : 0x00);
 }
 
 void PCAudio::write(uint16_t p, uint8_t value, uint64_t now) {

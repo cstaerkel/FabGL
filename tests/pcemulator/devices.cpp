@@ -126,13 +126,14 @@ static void testDMA() {
 
 static void testAdLib() {
   PCAudio a; assert(a.begin(16000));
+  assert((a.read(0x388, 0) & 6) == 6); // Report OPL2, never OPL3.
   auto reg = [&](int r, int v, uint64_t t = 0) { a.write(0x388, r, t); a.write(0x389, v, t); };
   reg(4, 0x60); reg(4, 0x80); assert((a.read(0x388, 0) & 0xe0) == 0);
   reg(2, 255); reg(4, 0x21, 1000);
-  assert(a.read(0x388, 1079) == 0); assert(a.read(0x388, 1080) == 0xc0);
-  reg(4, 0x60, 1100); reg(4, 0x80, 1100); assert(a.read(0x388, 1200) == 0);
+  assert(a.read(0x388, 1079) == 6); assert(a.read(0x388, 1080) == 0xc6);
+  reg(4, 0x60, 1100); reg(4, 0x80, 1100); assert(a.read(0x388, 1200) == 6);
   reg(3, 255); reg(4, 0x42, 2000);
-  assert(a.read(0x388, 2319) == 0); assert(a.read(0x388, 2320) == 0xa0);
+  assert(a.read(0x388, 2319) == 6); assert(a.read(0x388, 2320) == 0xa6);
   // A complete two-operator voice must produce a varying, nonzero waveform.
   reg(0x20, 1); reg(0x23, 1); reg(0x40, 0x10); reg(0x43, 0);
   reg(0x60, 0xf0); reg(0x63, 0xf0); reg(0x80, 0x77); reg(0x83, 0x77);
